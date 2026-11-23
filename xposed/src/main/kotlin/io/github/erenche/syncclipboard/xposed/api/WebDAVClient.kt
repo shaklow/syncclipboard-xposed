@@ -58,6 +58,7 @@ class WebDAVClient(
     }
 
     private val client = httpClient ?: HttpClient(OkHttp) {
+        engine { useSystemUiSafeNetwork() }
         install(ContentNegotiation) {
             json(Json {
                 ignoreUnknownKeys = true

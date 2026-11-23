@@ -68,6 +68,7 @@ class S3Client(
     private val isCustomEndpoint: Boolean = !serviceUrl.isNullOrBlank()
 
     private val client = HttpClient(OkHttp) {
+        engine { useSystemUiSafeNetwork() }
     }
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }

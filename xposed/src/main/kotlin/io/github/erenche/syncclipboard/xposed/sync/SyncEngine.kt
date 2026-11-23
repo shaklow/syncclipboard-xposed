@@ -235,7 +235,17 @@ class SyncEngine private constructor() {
         }
         appContext = context.applicationContext
         processName = getProcessName(context)
-        Logger.info(TAG, "initialize() process=$processName inet=${SystemUiProcess.hasInetGroup}")
+        val inetReady = SystemUiProcess.hasInetGroup
+        Logger.info(TAG, "initialize() process=$processName inet=$inetReady")
+        if (!inetReady) {
+            // 补充组在 fork 时固定，运行中无法追加；此时联网必然失败。
+            // OkHttp 已加权限兜底（不会崩溃），这里只明确记录原因与恢复方式。
+            Logger.warn(
+                TAG,
+                "SystemUI process lacks AID_INET(${SystemUiProcess.AID_INET}); network stays unavailable " +
+                    "until SystemUI restarts with the INTERNET hook enabled"
+            )
+        }
 
         // Debug 构建开启严格模式：主线程磁盘/网络违规与资源泄露（含 PFD）告警到 logcat
         if (BuildConfig.DEBUG) {

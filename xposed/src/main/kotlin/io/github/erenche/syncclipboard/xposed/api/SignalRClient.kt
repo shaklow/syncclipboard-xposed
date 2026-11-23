@@ -95,6 +95,7 @@ class SignalRClient(
     private val json = Json { ignoreUnknownKeys = true }
 
     private val httpClient = HttpClient(OkHttp) {
+        engine { useSystemUiSafeNetwork() }
         install(WebSockets)
     }
 
