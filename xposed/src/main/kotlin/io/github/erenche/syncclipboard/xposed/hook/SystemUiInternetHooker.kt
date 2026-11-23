@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -89,6 +90,9 @@ object SystemUiInternetHooker {
     @Volatile private var trafficWriter: Method? = null
     @Volatile private var observedTrafficMask = 0
     private val enabled: Boolean get() = settingStore.enabled
+
+    /** 供局域网 hook 在同一个 uid-chunk 写入里合并 INTERNET 位。 */
+    internal fun isCompatibilityEnabled(): Boolean = running && enabled
 
     @Synchronized
     fun install(xposed: XposedInterface, loader: ClassLoader?, saved: Map<*, *>? = null) {
@@ -205,7 +209,7 @@ object SystemUiInternetHooker {
                 handles += xposed.hook(constructor).intercept { chain ->
                     val result = chain.proceed()
                     monitor = chain.thisObject
-                    refreshTrafficPermission()
+                    // 不在构造期调用 writer：此时 PermissionMonitor 的 HandlerThread 可能还没启动。
                     result
                 }
             }.onFailure { Logger.warn(TAG, "Cannot hook PermissionMonitor constructor: ${it.message}") }
@@ -255,6 +259,14 @@ object SystemUiInternetHooker {
     /** 开关变化后让 PermissionMonitor 在自身线程重发 SystemUI 的权限；无需重启 netd。 */
     private fun refreshTrafficPermission() {
         if (!running) return
+        // Android 17 的 uid-chunk 表不能用 sendUidsTrafficPermission 的最小 traffic mask 重写：
+        // 该路径会丢掉 cross-user / loopback 等 chunk 位。交给 SystemLocalNetworkHooker
+        // 统一合并 uid-chunk 与旧 appId 表。
+        if (Build.VERSION.SDK_INT >= 37) {
+            SystemLocalNetworkHooker.refreshNow()
+            trafficRefreshed = true
+            return
+        }
         discoverMonitor()
         val instance = monitor ?: return
         val writer = trafficWriter ?: return
@@ -275,7 +287,13 @@ object SystemUiInternetHooker {
                 .onFailure { Logger.warn(TAG, "Cannot refresh netd INTERNET permission: ${it.cause?.message ?: it.message}") }
         }
         val looper = monitorLooper(instance)
-        if (looper != null && looper.thread !== Thread.currentThread()) Handler(looper).post(task) else task.run()
+        if (looper == null) {
+            // HandlerThread 尚未启动时直接调用会 NPE（ensureRunningOnHandlerThread），
+            // 等下一次 boot phase / 开关变化再刷新。
+            Logger.info(TAG, "netd permission refresh deferred: PermissionMonitor handler not ready")
+            return
+        }
+        if (looper.thread !== Thread.currentThread()) Handler(looper).post(task) else task.run()
     }
 
     private fun readTrafficPermission(instance: Any, uid: Int): Int = runCatching {
