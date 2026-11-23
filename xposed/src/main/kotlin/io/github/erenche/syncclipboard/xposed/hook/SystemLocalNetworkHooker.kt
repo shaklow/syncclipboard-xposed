@@ -31,7 +31,7 @@ object SystemLocalNetworkHooker {
     // Connectivity 模块经 jarjar 打包，部分 ROM 上内部类名带此前缀。
     private const val JARJAR_PREFIX = "android.net.connectivity."
     // system_server 的系统 Context 没有数据目录，不能用 SharedPreferences。
-    private val settingStore = LocalNetworkSettingStore(File("/data/system/syncclipboard_local_network"))
+    private val settingStore = ToggleSettingStore(File("/data/system/syncclipboard_local_network"))
 
     private val handles = mutableListOf<XposedInterface.HookHandle>()
     private val hookedClasses = HashSet<Class<*>>()
@@ -43,13 +43,24 @@ object SystemLocalNetworkHooker {
     private var receiver: BroadcastReceiver? = null
     private var callbacks: Handler? = null
     @Volatile private var writeHandler: Handler? = null
+    @Volatile private var writerLooper: Looper? = null
     @Volatile private var running = false
     private val enabled: Boolean get() = settingStore.enabled
     @Volatile private var systemUiUid = -1
     @Volatile private var activeWriter: Writer? = null
+    @Volatile private var trafficWriter: Writer? = null
     @Volatile private var loggedGrant = false
 
-    private data class Writer(val method: Method, val chunk: Boolean, val localBit: Int, val internetBit: Int)
+    private data class Writer(
+        val method: Method,
+        val chunk: Boolean,
+        val localBit: Int,
+        val internetBit: Int,
+        val chunkInternetBit: Int = 0,
+        val chunkNoInternetBit: Int = 0,
+    )
+
+    private val internetEnabled: Boolean get() = SystemUiInternetHooker.isCompatibilityEnabled()
 
     @Synchronized
     fun install(xposed: XposedInterface, loader: ClassLoader?, saved: Map<*, *>? = null) {
@@ -126,7 +137,14 @@ object SystemLocalNetworkHooker {
                     if (!running || internalWrite.get() == true) return@intercept chain.proceed()
                     backend = chain.thisObject
                     activeWriter = writer
-                    Looper.myLooper()?.let { writeHandler = Handler(it) }
+                    if (!writer.chunk) trafficWriter = writer
+                    Looper.myLooper()?.let { looper ->
+                        // chunk 写入对线程敏感；一旦抓到 chunk 写入线程，不要被 traffic writer 覆盖。
+                        if (writer.chunk || writerLooper == null) {
+                            writerLooper = looper
+                            writeHandler = Handler(looper)
+                        }
+                    }
                     attachContext(context ?: systemContext())
                     if (writer.chunk) interceptChunkWrite(chain, writer) else interceptTrafficWrite(chain, writer)
                 }
@@ -160,15 +178,20 @@ object SystemLocalNetworkHooker {
         val loader = clazz.classLoader
         val trafficBit = constant(loader, "TRAFFIC_PERMISSION_ACCESS_LOCAL_NETWORK", "PERMISSION_ACCESS_LOCAL_NETWORK")
         val internetBit = constant(loader, "TRAFFIC_PERMISSION_INTERNET", "PERMISSION_INTERNET") ?: 0
-        val chunkBit = runCatching {
-            findClass("com.android.net.module.util.bpf.UidPermissionChunk", loader)!!
-                .getField("PERMISSION_BIT_ACCESS_LOCAL_NETWORK").getInt(null)
-        }.getOrNull()
+        val chunkClass = findClass("com.android.net.module.util.bpf.UidPermissionChunk", loader)
+        val chunkBit = chunkClass?.let { runCatching { it.getField("PERMISSION_BIT_ACCESS_LOCAL_NETWORK").getInt(null) }.getOrNull() }
+        // Android 17 的 uid-chunk 既有 NO_INTERNET 模型，也有正向 INTERNET 模型。
+        val chunkInternetBit = chunkClass?.let { runCatching { it.getField("PERMISSION_BIT_INTERNET").getInt(null) }.getOrNull() } ?: 0
+        val chunkNoInternetBit = chunkClass?.let { runCatching { it.getField("PERMISSION_BIT_NO_INTERNET").getInt(null) }.getOrNull() } ?: 0
+        if (chunkBit != null) {
+            Logger.info(TAG, "UidPermissionChunk bits: local=$chunkBit, internet=$chunkInternetBit, noInternet=$chunkNoInternetBit")
+        }
         return clazz.declaredMethods.mapNotNull { method ->
             val parameters = method.parameterTypes
             when {
                 method.name == "setChunkPermListForUids" && parameters.contentEquals(arrayOf(SparseIntArray::class.java)) && chunkBit != null ->
-                    Writer(method.apply { isAccessible = true }, true, chunkBit, 0)
+                    Writer(method.apply { isAccessible = true }, true, chunkBit, 0,
+                        chunkInternetBit, chunkNoInternetBit)
                 method.name in setOf("setNetPermForUids", "setPermissionForUids") &&
                     parameters.contentEquals(arrayOf(Int::class.javaPrimitiveType, IntArray::class.java)) && trafficBit != null && internetBit != 0 ->
                     Writer(method.apply { isAccessible = true }, false, trafficBit, internetBit)
@@ -194,7 +217,12 @@ object SystemLocalNetworkHooker {
         if (target < 0 || index < 0) return chain.proceed()
         val original = permissions.valueAt(index)
         baselines[baselineKey(writer, target)] = original
-        val adjusted = LocalNetworkPermissionPolicy.supplement(original, writer.localBit, enabled)
+        val adjusted = SystemUiPermissionPolicy.adjustChunk(
+            original,
+            SystemUiPermissionPolicy.ChunkBits(writer.localBit, writer.chunkInternetBit, writer.chunkNoInternetBit),
+            lanEnabled = enabled,
+            internetEnabled = internetEnabled,
+        )
         if (adjusted == original) return chain.proceed()
         // 复制权限表，保留原参数和其他 UID 的权限。
         val copy = permissions.clone().apply { put(target, adjusted) }
@@ -210,8 +238,13 @@ object SystemLocalNetworkHooker {
         val target = LocalNetworkPermissionPolicy.permissionId(systemUiUid, appIdKeyed = true)
         if (target !in ids) return chain.proceed()
         baselines[baselineKey(writer, target)] = original
-        val adjusted = LocalNetworkPermissionPolicy.supplement(original, writer.localBit, enabled)
-        if ((original >= 0 && (original and writer.internetBit) == 0) || adjusted == original) return chain.proceed()
+        val adjusted = SystemUiPermissionPolicy.adjustTraffic(
+            original, writer.internetBit, writer.localBit,
+            lanEnabled = enabled,
+            internetEnabled = internetEnabled,
+        )
+        if (!internetEnabled && original >= 0 && (original and writer.internetBit) == 0) return chain.proceed()
+        if (adjusted == original) return chain.proceed()
         val others = LocalNetworkPermissionPolicy.otherIds(ids, target)
         // 批量接口共用掩码，单独处理 SystemUI，避免给其他 UID 授权。
         if (others.isEmpty()) {
@@ -223,7 +256,7 @@ object SystemLocalNetworkHooker {
         runCatching { write(writer, adjusted, target) }
             .onSuccess { logGrant(writer, target, original, adjusted) }
             .onFailure {
-                Logger.warn(TAG, "LAN supplement failed; restoring target's original mask: ${it.message}")
+                Logger.warn(TAG, "SystemUI permission supplement failed; restoring target's original mask: ${it.message}")
                 write(writer, original, target)
             }
         return result
@@ -267,35 +300,94 @@ object SystemLocalNetworkHooker {
     }
 
     private fun scheduleRefresh(callback: IBridgeCallback? = null, refresh: Boolean = true) {
-        val handler = writeHandler
-        if (refresh && handler == null) {
+        val dispatcher = callbacks ?: writeHandler ?: writerLooper?.let { Handler(it) }
+        if (refresh && dispatcher == null) {
             Logger.info(TAG, "LAN refresh pending: waiting for the framework permission writer")
+            return
         }
-        (handler ?: callbacks)?.post {
+        dispatcher?.post {
             if (!running) return@post
-            if (refresh && handler != null) refreshPermission()
-            // 补写与回执在同一任务内执行，避免先回复旧状态。
-            callback?.let { runCatching { it.onReply(permissionStatus()) } }
+            // 优先使用 PermissionMonitor 的写入线程，避免与框架的 chunk 更新并发。
+            val target = writerLooper?.let { Handler(it) } ?: writeHandler ?: dispatcher
+            target.post {
+                if (!running) return@post
+                if (refresh) refreshPermission()
+                // 补写与回执在同一任务内执行，避免先回复旧状态。
+                callback?.let { runCatching { it.onReply(permissionStatus()) } }
+            }
         }
     }
 
     private fun refreshPermission() {
+        // 框架的 chunk 写入在 PermissionMonitor 线程；如果当前在别的线程，切过去串行化。
+        val looper = writerLooper
+        if (looper != null && looper.thread !== Thread.currentThread()) {
+            Handler(looper).post { refreshPermission() }
+            return
+        }
         val writer = activeWriter ?: return
         if (systemUiUid < 0 || backend == null) return
+        refreshWriter(writer)
+        // uid-chunk 与旧 appId 表可能同时存在；chunk 布局下 DNS/legacy 路径仍可能查询旧表。
+        if (writer.chunk) trafficWriter?.let { refreshTrafficWriter(it) }
+    }
+
+    private fun refreshWriter(writer: Writer) {
         val target = LocalNetworkPermissionPolicy.permissionId(systemUiUid, appIdKeyed = !writer.chunk)
         runCatching {
             val key = baselineKey(writer, target)
             val original = baselines[key] ?: readCurrentPermission(writer, target).also { baselines[key] = it }
-            val adjusted = LocalNetworkPermissionPolicy.supplement(original, writer.localBit, enabled)
-            if (!writer.chunk && original >= 0 && original and writer.internetBit == 0) return@runCatching
+            val adjusted = if (writer.chunk) {
+                SystemUiPermissionPolicy.adjustChunk(
+                    original,
+                    SystemUiPermissionPolicy.ChunkBits(writer.localBit, writer.chunkInternetBit, writer.chunkNoInternetBit),
+                    lanEnabled = enabled,
+                    internetEnabled = internetEnabled,
+                )
+            } else {
+                SystemUiPermissionPolicy.adjustTraffic(
+                    original, writer.internetBit, writer.localBit,
+                    lanEnabled = enabled,
+                    internetEnabled = internetEnabled,
+                )
+            }
+            if (!writer.chunk && !internetEnabled && original >= 0 && original and writer.internetBit == 0) return@runCatching
+            if (adjusted == original) return@runCatching
             write(writer, adjusted, target)
             val actual = readCurrentPermission(writer, target)
             if (actual != adjusted) {
-                Logger.warn(TAG, "LAN permission verification failed: id=$target, expected=$adjusted, actual=$actual")
+                Logger.warn(TAG, "SystemUI permission verification failed: id=$target, expected=$adjusted, actual=$actual")
             } else {
-                Logger.info(TAG, "LAN permission refreshed: id=$target, original=$original, effective=$actual, enabled=$enabled")
+                Logger.info(TAG, "SystemUI permission refreshed: id=$target, original=$original, effective=$actual, " +
+                    "chunk=${writer.chunk}, lan=$enabled, internet=$internetEnabled")
             }
-        }.onFailure { Logger.warn(TAG, "Could not refresh LAN permission: ${it.cause?.message ?: it.message}") }
+        }.onFailure { Logger.warn(TAG, "Could not refresh SystemUI permission: ${it.cause?.message ?: it.message}") }
+    }
+
+    private fun refreshTrafficWriter(writer: Writer) {
+        val target = LocalNetworkPermissionPolicy.permissionId(systemUiUid, appIdKeyed = true)
+        runCatching {
+            val key = baselineKey(writer, target)
+            val original = baselines[key] ?: readCurrentPermission(writer, target)
+            val adjusted = SystemUiPermissionPolicy.adjustTraffic(
+                original, writer.internetBit, writer.localBit,
+                lanEnabled = enabled,
+                internetEnabled = internetEnabled,
+            )
+            if (adjusted == original) return@runCatching
+            write(writer, adjusted, target)
+            val actual = readCurrentPermission(writer, target)
+            if (actual != adjusted) {
+                Logger.warn(TAG, "SystemUI traffic permission verification failed: id=$target, expected=$adjusted, actual=$actual")
+            } else {
+                Logger.info(TAG, "SystemUI traffic permission refreshed: id=$target, original=$original, effective=$actual")
+            }
+        }.onFailure { Logger.warn(TAG, "Could not refresh SystemUI traffic permission: ${it.cause?.message ?: it.message}") }
+    }
+
+    /** 由 INTERNET 兼容开关触发，复用同一个权限写入线程刷新 chunk + 旧 appId 表。 */
+    fun refreshNow() {
+        scheduleRefresh(refresh = true)
     }
 
     private fun permissionStatus(): Bundle = Bundle().apply {
@@ -351,9 +443,9 @@ object SystemLocalNetworkHooker {
             .onSuccess { actual ->
                 if (actual == adjusted) {
                     loggedGrant = true
-                    Logger.info(TAG, "Applied SystemUI LAN permission: id=$target, writer=${writer.method.name}, original=$original, effective=$actual")
+                    Logger.info(TAG, "Applied SystemUI BPF permission: id=$target, writer=${writer.method.name}, original=$original, effective=$actual")
                 } else {
-                    Logger.warn(TAG, "LAN permission verification failed: id=$target, expected=$adjusted, actual=$actual")
+                    Logger.warn(TAG, "SystemUI BPF permission verification failed: id=$target, expected=$adjusted, actual=$actual")
                 }
             }
             .onFailure { Logger.warn(TAG, "LAN permission submitted; readback unavailable: ${it.cause?.message ?: it.message}") }
@@ -379,6 +471,7 @@ object SystemLocalNetworkHooker {
                         // 根据运行时开关选择实际使用的权限表。
                         val chunk = runCatching { live.javaClass.getMethod("isUidMigrationEnabled").invoke(live) as Boolean }.getOrNull()
                         val available = writers(live.javaClass)
+                        trafficWriter = available.firstOrNull { !it.chunk }
                         val detected = chunk?.let { migrated -> available.firstOrNull { it.chunk == migrated } }
                         // ROM 可能重命名开关接口，此时保留实际调用中识别的写入接口。
                         activeWriter = detected ?: activeWriter ?: available.singleOrNull()

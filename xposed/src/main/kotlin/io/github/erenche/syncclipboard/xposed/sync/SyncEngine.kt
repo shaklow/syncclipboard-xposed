@@ -33,6 +33,7 @@ import io.github.erenche.syncclipboard.xposed.BuildConfig
 import io.github.erenche.syncclipboard.xposed.history.EngineStorage
 import io.github.erenche.syncclipboard.xposed.history.HistoryService
 import io.github.erenche.syncclipboard.xposed.history.db.AppDatabase
+import io.github.erenche.syncclipboard.xposed.hook.SystemUiProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -234,7 +235,17 @@ class SyncEngine private constructor() {
         }
         appContext = context.applicationContext
         processName = getProcessName(context)
-        Logger.info(TAG, "initialize() process=$processName")
+        val inetReady = SystemUiProcess.hasInetGroup
+        Logger.info(TAG, "initialize() process=$processName inet=$inetReady")
+        if (!inetReady) {
+            // 补充组在 fork 时固定，运行中无法追加；此时联网必然失败。
+            // OkHttp 已加权限兜底（不会崩溃），这里只明确记录原因与恢复方式。
+            Logger.warn(
+                TAG,
+                "SystemUI process lacks AID_INET(${SystemUiProcess.AID_INET}); network stays unavailable " +
+                    "until SystemUI restarts with the INTERNET hook enabled"
+            )
+        }
 
         // Debug 构建开启严格模式：主线程磁盘/网络违规与资源泄露（含 PFD）告警到 logcat
         if (BuildConfig.DEBUG) {
@@ -2439,7 +2450,7 @@ class SyncEngine private constructor() {
         return try {
             check(io.github.erenche.syncclipboard.bridge.ConfigRevisionPolicy.accepts(revision, applied))
             val raw = requireNotNull(data.getString("config"))
-            val next = Json.decodeFromString(AppConfig.serializer(), raw)
+            val next = json.decodeFromString(AppConfig.serializer(), raw)
             check(revision != applied || next == config) { "Config revision conflict" }
             if (next != config || revision != applied) {
                 Prefs.saveConfig(context, next)
@@ -2449,12 +2460,14 @@ class SyncEngine private constructor() {
             Bundle().apply {
                 putBoolean("applied", true)
                 putLong("revision", revision)
+                putBoolean("inetGroup", SystemUiProcess.hasInetGroup)
             }
         } catch (e: Exception) {
             Logger.warn(TAG, "Config not applied: ${e.javaClass.simpleName}")
             Bundle().apply {
                 putBoolean("applied", false)
                 putLong("revision", applied)
+                putBoolean("inetGroup", SystemUiProcess.hasInetGroup)
                 if (Prefs.configStorageError) putString("error", "storage_unavailable")
             }
         }
@@ -2472,7 +2485,7 @@ class SyncEngine private constructor() {
                 if (Prefs.getPrefs(context).getLong("applied_app_revision", 0) > 0) return@onCommand
                 val configJson = data.getString("config") ?: return@onCommand
                 try {
-                    val newConfig = Json.decodeFromString(AppConfig.serializer(), configJson)
+                    val newConfig = json.decodeFromString(AppConfig.serializer(), configJson)
                     Prefs.saveConfig(context, newConfig)
                     onConfigChanged(newConfig)
                 } catch (e: Exception) {
