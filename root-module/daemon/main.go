@@ -61,7 +61,7 @@ func main() {
 			IdleConnTimeout:   30 * time.Second,
 			MaxIdleConns:      4,
 		},
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+		CheckRedirect: followClipboardReadRedirect,
 	}
 	for {
 		conn, err := connectSystemUI()
@@ -71,6 +71,36 @@ func main() {
 		}
 		time.Sleep(2 * time.Second)
 	}
+}
+
+func followClipboardReadRedirect(next *http.Request, via []*http.Request) error {
+	first := via[0]
+	last := via[len(via)-1]
+	if first.Method != http.MethodGet || len(via) >= 10 || next.URL.User != nil {
+		return http.ErrUseLastResponse
+	}
+	sameOrigin := first.URL.Scheme == next.URL.Scheme &&
+		strings.EqualFold(first.URL.Hostname(), next.URL.Hostname()) &&
+		clipboardURLPort(first.URL) == clipboardURLPort(next.URL)
+	if next.URL.Scheme != "https" && (next.URL.Scheme != "http" || !sameOrigin || last.URL.Scheme == "https") {
+		return http.ErrUseLastResponse
+	}
+	if !sameOrigin {
+		next.Header.Del("Authorization")
+		next.Header.Del("Cookie")
+		next.Header.Del("Referer")
+	}
+	return nil
+}
+
+func clipboardURLPort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 func connectSystemUI() (*net.UnixConn, error) {

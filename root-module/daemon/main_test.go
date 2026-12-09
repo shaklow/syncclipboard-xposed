@@ -129,6 +129,82 @@ func TestWebDAVProbeAndUnsupportedProfiles(t *testing.T) {
 	}
 }
 
+func TestWebDAVReadFollowsHTTPSRedirectWithoutForwardingCredentials(t *testing.T) {
+	content := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, header := range []string{"Authorization", "Cookie", "Referer"} {
+			if r.Header.Get(header) != "" {
+				t.Errorf("download origin received %s", header)
+			}
+		}
+		if r.URL.Query().Get("signature") != "test-signature" {
+			t.Error("download URL lost its signature")
+		}
+		io.WriteString(w, `{"type":"Text","text":"remote text","hasData":false}`)
+	}))
+	defer content.Close()
+
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, password, ok := r.BasicAuth()
+		if !ok || user != "test" || password != "pass" {
+			t.Error("WebDAV origin did not receive credentials")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/dav/SyncClipboard.json":
+			http.Redirect(w, r, "/download", http.StatusFound)
+		case "/download":
+			http.Redirect(w, r, content.URL+"/content?signature=test-signature", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer origin.Close()
+
+	client := origin.Client()
+	client.CheckRedirect = followClipboardReadRedirect
+	user, password := "test", "pass"
+	config := server{Type: "webdav", URL: origin.URL + "/dav", Username: &user, Password: &password}
+	result := transfer(client, request{Operation: "get", Server: config})
+	if result.Error != "" || result.Profile == nil || result.Profile.Text == nil || *result.Profile.Text != "remote text" {
+		t.Fatalf("redirected read returned %+v", result)
+	}
+}
+
+func TestClipboardRedirectRejectsUploadsAndHTTPSDowngrades(t *testing.T) {
+	insecure := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("followed an HTTPS-to-HTTP redirect")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer insecure.Close()
+
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirected-upload" {
+			t.Error("followed an upload redirect")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodPut {
+			http.Redirect(w, r, "/redirected-upload", http.StatusTemporaryRedirect)
+			return
+		}
+		http.Redirect(w, r, insecure.URL, http.StatusFound)
+	}))
+	defer origin.Close()
+
+	client := origin.Client()
+	client.CheckRedirect = followClipboardReadRedirect
+	config := server{Type: "webdav", URL: origin.URL}
+	if result := transfer(client, request{Operation: "get", Server: config}); result.Error != "Clipboard server returned HTTP 302" {
+		t.Fatalf("insecure redirect returned %+v", result)
+	}
+	text := "upload text"
+	result := transfer(client, request{Operation: "put", Server: config, Profile: &profile{Type: "Text", Text: &text}})
+	if result.Error != "Clipboard server returned HTTP 307" {
+		t.Fatalf("upload redirect returned %+v", result)
+	}
+}
+
 func send(t *testing.T, conn net.Conn, request request) response {
 	t.Helper()
 	frame, err := json.Marshal(request)

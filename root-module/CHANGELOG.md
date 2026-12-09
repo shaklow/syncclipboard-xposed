@@ -1,5 +1,9 @@
 # SyncClipboard Root Network 更新记录
 
+## v0.1.2
+
+- 修复 WebDAV 剪贴板下载遇到 HTTP 302 时同步失败的问题。跨站下载跳转使用 HTTPS，WebDAV 凭据仅发送到原站。
+
 ## v0.1.1
 
 - 更新模块版本、维护者和用途说明，随安装包附带文档和许可证。
