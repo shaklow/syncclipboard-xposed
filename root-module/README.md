@@ -1,5 +1,7 @@
 # SyncClipboard Root Network
 
+维护者为 Erenche（shaklow）。版本和版本号记录在 `module.prop` 中。 [项目源码](https://github.com/shaklow/syncclipboard-xposed) · [更新记录](CHANGELOG.md)
+
 可选的 KernelSU / Magisk 模块。SystemUI 继续负责剪贴板读写、本地历史和同步时机。Root 模块从开机开始运行联网助手，即使配套 App 退出，SystemUI 也能通过本地 Unix socket 发起同步。
 
 当前版本支持 Android 10+ 的 arm64 和 x86_64 设备，以及 SyncClipboard Server 和 WebDAV 的纯文本轮询同步。文件、S3、远端历史和 SignalR 需要后续迁移。App 内的手动分享上传继续使用 App 自己的网络连接。
@@ -22,3 +24,5 @@ bash root-module/build.sh
 4. 开启自动同步和后台上传、下载。通过系统设置强行停止配套 App，再分别测试手机复制到远端、远端复制到手机。重启 SystemUI 或联网助手后重复测试恢复情况。
 
 模块在每次开机时启动联网助手，助手退出后由启动脚本重启。SystemUI 在自己的设备加密数据目录里只保存临时 socket 地址。两端校验连接对方的 UID，凭据和内容通过连接传递。请在目标设备保持 SELinux Enforcing 的情况下验证本地 socket 连通性。
+
+在 KernelSU 或 Magisk 的模块详情中点「操作」，可以查看版本、维护者和联网助手的进程状态。升级 ZIP 后重启设备即可启用新版本。卸载前可以先在配套 App 中关闭「使用 Root 联网模块」，恢复原有联网方式。

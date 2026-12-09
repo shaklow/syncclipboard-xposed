@@ -8,10 +8,9 @@ toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 mkdir -p build "$stage/bin"
-install -m 644 module/module.prop "$stage/module.prop"
-install -m 644 ../LICENSE "$stage/LICENSE"
-install -m 644 module/customize.sh "$stage/customize.sh"
-install -m 755 module/service.sh "$stage/service.sh"
+install -m 644 module/module.prop module/skip_mount module/customize.sh module/module-lib.sh \
+    README.md CHANGELOG.md ../LICENSE -t "$stage"
+install -m 755 module/service.sh module/action.sh module/uninstall.sh -t "$stage"
 
 for arch in arm64 amd64; do
     case "$arch" in
@@ -23,6 +22,7 @@ for arch in arm64 amd64; do
         -o "$stage/bin/syncclipboard-root-network-$arch" .)
 done
 
-(cd "$stage" && zip -q -r syncclipboard-root-network.zip module.prop customize.sh service.sh LICENSE bin)
+(cd "$stage" && zip -q -r syncclipboard-root-network.zip \
+    module.prop skip_mount customize.sh module-lib.sh service.sh action.sh uninstall.sh README.md CHANGELOG.md LICENSE bin)
 mv -- "$stage/syncclipboard-root-network.zip" "$output"
 printf '%s\n' "$output"
