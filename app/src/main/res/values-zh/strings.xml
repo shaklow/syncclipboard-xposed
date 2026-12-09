@@ -152,7 +152,7 @@
     <string name="setting_compatibility_settings">兼容性设置</string>
     <string name="setting_systemui_local_network">SystemUI 局域网访问兼容</string>
     <string name="setting_root_network">使用 Root 联网模块</string>
-    <string name="setting_root_network_summary">需安装 KernelSU / Magisk 联网模块并重启。支持 SyncClipboard Server 和 WebDAV 的纯文本轮询同步。</string>
+    <string name="setting_root_network_summary">需安装 KernelSU / Magisk 联网模块。支持 SyncClipboard Server、WebDAV、S3 的文本、图片和文件同步。SyncClipboard Server 可使用 SignalR 推送。</string>
     <string name="setting_systemui_local_network_summary">允许 SystemUI 在 Android 17 及以上连接局域网服务器，独立于自动同步开关。安装后需启用 Android 系统作用域并重启设备，影响整个 SystemUI UID。</string>
     <string name="setting_systemui_local_network_unsupported_summary">仅支持 Android 17（API 37）及以上，当前系统无法启用。</string>
 

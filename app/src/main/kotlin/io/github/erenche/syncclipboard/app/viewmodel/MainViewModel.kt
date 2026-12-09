@@ -306,7 +306,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return destFile
             }
             // 引擎已下载过该文件：通过 FD 流式拷贝到本地，省一次网络下载（任意大小）
-            if (copyEngineDownloadedFile(profile.dataName!!, destFile)) {
+            if (copyEngineDownloadedFile(profile, destFile)) {
                 Logger.info("MainViewModel", "Reused engine-downloaded file: ${destFile.name}, size=${destFile.length()}")
                 return destFile
             }
@@ -330,12 +330,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** 通过引擎返回的 FD 流式拷贝已下载文件到 [destFile]，未命中或失败返回 false */
-    private suspend fun copyEngineDownloadedFile(fileName: String, destFile: File): Boolean {
+    private suspend fun copyEngineDownloadedFile(profile: ProfileDto, destFile: File): Boolean {
         return try {
             val bundle = SyncClipboardBridge.with(app)
                 .to("com.android.systemui")
                 .key(BridgeKeys.GET_DOWNLOADED_FILE)
-                .payload(android.os.Bundle().apply { putString("fileName", fileName) })
+                .payload(android.os.Bundle().apply {
+                    putString("fileName", profile.dataName)
+                    putString("hash", profile.hash)
+                })
                 .await(timeout = 4000)
             val pfd = if (android.os.Build.VERSION.SDK_INT >= 33) {
                 bundle.getParcelable("pfd", android.os.ParcelFileDescriptor::class.java)

@@ -29,7 +29,9 @@ import io.github.erenche.syncclipboard.common.util.VerificationCodeExtractor
 import io.github.erenche.syncclipboard.xposed.api.ClientFactory
 import io.github.erenche.syncclipboard.xposed.api.RootNetworkException
 import io.github.erenche.syncclipboard.xposed.api.RootNetworkTransport
-import io.github.erenche.syncclipboard.xposed.api.RootTextClipboardClient
+import io.github.erenche.syncclipboard.xposed.api.RootClipboardClient
+import io.github.erenche.syncclipboard.xposed.api.ClipboardPush
+import io.github.erenche.syncclipboard.xposed.api.RootSignalRClient
 import io.github.erenche.syncclipboard.xposed.api.SignalRClient
 import io.github.erenche.syncclipboard.xposed.api.SyncClipboardApi
 import io.github.erenche.syncclipboard.xposed.BuildConfig
@@ -127,7 +129,10 @@ class SyncEngine private constructor() {
 
     /** SignalR 推送客户端（仅官方服务器模式创建） */
     @Volatile
-    private var signalRClient: SignalRClient? = null
+    private var signalRClient: ClipboardPush? = null
+    private val rootPushPending = AtomicBoolean(false)
+    private val rootDownloads = Mutex()
+    private var rootDownload: Pair<ProfileDto, Job>? = null
     /** SignalR 是否已连接（连接时轮询降级为 60s 兜底） */
     @Volatile
     var isSignalRConnected: Boolean = false
@@ -327,10 +332,8 @@ class SyncEngine private constructor() {
                         !isScreenOffBlocked() &&
                         (config.useRootNetworkModule || consecutiveFailures < maxConsecutiveFailures)
                 if (shouldPoll) {
-                    // SyncClipboard 官方服务器模式 + SignalR 推送开启时，完全依赖推送，不轮询 fetch。
-                    // 与 syncclipboard-mobile 行为一致：SignalR 负责实时同步，断连期间不同步，
-                    // 重连成功后由 onConnectionStateChanged 触发补拉。
-                    val skipFetch = isSignalRDisconnectEnabled()
+                    val skipFetch = isSignalRDisconnectEnabled() &&
+                        (!config.useRootNetworkModule || (isSignalRConnected && !rootPushPending.getAndSet(false)))
                     if (skipFetch) {
                         // isPollingActive 跟随 SignalR 连接状态，让 UI 反映断连
                         val expectedActive = isSignalRConnected
@@ -403,11 +406,12 @@ class SyncEngine private constructor() {
                         retryBackoffMs[consecutiveFailures - 1]
                     config.useRootNetworkModule && consecutiveFailures >= maxConsecutiveFailures ->
                         retryBackoffMs.last()
-                    isSignalRDisconnectEnabled() ->
+                    isSignalRDisconnectEnabled() && (!config.useRootNetworkModule || isSignalRConnected) ->
                         SignalRClient.PUSH_ACTIVE_POLLING_MS
                     else -> pollingIntervalMs()
                 }
-                withTimeoutOrNull(delayMs) { pollWake.receive() }
+                val woken = withTimeoutOrNull(delayMs) { pollWake.receive() }
+                if (woken == null && config.useRootNetworkModule && isSignalRConnected) rootPushPending.set(true)
             }
         }
 
@@ -443,7 +447,7 @@ class SyncEngine private constructor() {
     /** SignalR 断开功能是否可用：自动同步开启 + 官方服务器模式且开启 SignalR 推送。
      *  自动同步关闭时 SignalR 本就不应在线，息屏/省电断开逻辑无意义。 */
     private fun isSignalRDisconnectEnabled(): Boolean {
-        if (!config.enableAutoSync || config.useRootNetworkModule) return false
+        if (!config.enableAutoSync) return false
         val server = config.servers.getOrNull(config.activeServerIndex)
         return server?.type == ServerType.syncclipboard && config.enableSignalRPush
     }
@@ -546,14 +550,18 @@ class SyncEngine private constructor() {
             if (isRunning) {
                 signalRClient?.start()
                 // 补拉暂停期间错过的内容
-                scope.launch {
-                    try {
-                        // 防御：暂停期间关闭自动同步时，恢复后不补拉
-                        if (!config.enableAutoSync) return@launch
-                        Logger.info(TAG, "Catch-up fetch after resume")
-                        fetchRemoteClipboard(force = true)
-                    } catch (e: Exception) {
-                        Logger.warn(TAG, "Catch-up fetch after resume failed: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
+                if (config.useRootNetworkModule) {
+                    rootPushPending.set(true)
+                    pollWake.trySend(Unit)
+                } else {
+                    scope.launch {
+                        try {
+                            if (!config.enableAutoSync) return@launch
+                            Logger.info(TAG, "Catch-up fetch after resume")
+                            fetchRemoteClipboard(force = true)
+                        } catch (e: Exception) {
+                            Logger.warn(TAG, "Catch-up fetch after resume failed: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
+                        }
                     }
                 }
             }
@@ -780,6 +788,8 @@ class SyncEngine private constructor() {
         clientSession = null
         rootNetworkTransport?.close()
         rootNetworkTransport = null
+        rootDownload?.second?.cancel()
+        rootDownload = null
         isSignalRConnected = false
         historyPushConsumer?.cancel()
         historyPushConsumer = null
@@ -906,16 +916,22 @@ class SyncEngine private constructor() {
         scope.launch {
             try {
                 Logger.debug(TAG, "Local clipboard changed: type=${content.type}, hash=${hash.take(12)}, textLength=${content.text.length}, hasData=${content.hasData}")
-                getHistoryService(serverKey)?.addLocalContent(content)
+                val history = getHistoryService(serverKey)?.addLocalContent(content)
                 notifyContentChanged()
                 if (config.enableAutoSync && config.enableBackgroundUpload &&
-                    (!config.useRootNetworkModule || RootTextClipboardClient.supports(content))) {
-                    val uploaded = uploadContent(content, serverKey = serverKey)
+                    (!config.useRootNetworkModule || content.type != ClipboardContentType.Group)) {
+                    val archived = history?.fileUri?.takeIf { java.io.File(it).isFile }
+                    val pending = if (config.useRootNetworkModule && content.hasData && archived != null) {
+                        content.copy(fileUri = archived, profileHash = history.profileHash)
+                    } else {
+                        content
+                    }
+                    val uploaded = uploadContent(pending, serverKey = serverKey)
                     if (!uploaded) {
                         // 上传失败：入队重试队列，网络恢复后自动重放
                         val ctx = appContext
                         if (ctx != null) {
-                            UploadQueue.enqueue(ctx, serverKey, content)
+                            UploadQueue.enqueue(ctx, serverKey, pending)
                             flushUploadQueue(ctx)
                         }
                     }
@@ -1004,6 +1020,15 @@ class SyncEngine private constructor() {
             consecutiveFailures = 0
             pollWake.trySend(Unit)
         }
+        if (newConfig.useRootNetworkModule) {
+            if (!newConfig.enableAutoSync || (oldConfig.enableBackgroundDownload && !newConfig.enableBackgroundDownload)) {
+                rootDownload?.second?.cancel()
+            }
+            if (signalRChanged || oldConfig.enableBackgroundDownload != newConfig.enableBackgroundDownload) {
+                rootPushPending.set(true)
+                pollWake.trySend(Unit)
+            }
+        }
         Logger.info(TAG, "Config changed, httpRebuilt=$httpChanged, pushRebuilt=$signalRChanged, autoSync=${newConfig.enableAutoSync}")
     }
 
@@ -1052,7 +1077,7 @@ class SyncEngine private constructor() {
      * @param fullSync true 时强制全量同步（重置游标）；仅在首次启动/配置切换等场景使用。
      */
     private suspend fun syncHistory(force: Boolean = false, fullSync: Boolean = false): SyncHistoryResult {
-        if (config.useRootNetworkModule) return SyncHistoryResult(false, 0, "Root networking supports text clipboard only")
+        if (config.useRootNetworkModule) return SyncHistoryResult(false, 0, "Remote history is unavailable through the Root module")
         val serverKey = config.serverStorageKey()
         val client = sessionFor(serverKey)?.client ?: return SyncHistoryResult(false, 0, "API client is null")
         val hs = getHistoryService(serverKey) ?: return SyncHistoryResult(false, 0, "History service is null")
@@ -1715,7 +1740,7 @@ class SyncEngine private constructor() {
             val fetched = client.getClipboard()
             check(client === apiClient) { "Server changed during fetch" }
             if (fetched == null) {
-                if (client is RootTextClipboardClient) {
+                if (client is RootClipboardClient) {
                     setConnected(true)
                     return true
                 }
@@ -1725,7 +1750,7 @@ class SyncEngine private constructor() {
             }
             Logger.info(TAG, "fetchRemoteClipboard: type=${fetched.type}, hash=${fetched.hash?.take(12)}, textLength=${fetched.text.length}, hasData=${fetched.hasData}")
             val fetchedHash = fetched.hash
-            if (fetchedHash == null) {
+            if (fetchedHash.isNullOrBlank()) {
                 setConnected(false)
                 Logger.warn(TAG, "fetchRemoteClipboard: profile.hash is null, skipping")
                 return false
@@ -1765,12 +1790,17 @@ class SyncEngine private constructor() {
 
         val contentChanged = !hash.equals(lastRemoteHash, ignoreCase = true)
 
-        if (!force && !contentChanged) {
-            // 轮询且内容未变化：快速返回
+        if (!force && !contentChanged && !(config.useRootNetworkModule && profile.hasData &&
+                config.enableBackgroundDownload && lastRemoteFilePath == null &&
+                (profile.size ?: 0L) <= config.autoDownloadMaxSize)) {
             return true
         }
 
         if (contentChanged) {
+            if (config.useRootNetworkModule) {
+                lastRemoteFilePath = null
+                appContext?.let { Prefs.saveLastRemoteFilePath(it, null) }
+            }
             // 内容变化：先广播 profile（app 立即刷新并自行下载预览），
             // 文件下载/历史记录/自动保存由 notifyAndApplyAsync 后台继续，避免大文件阻塞 UI
             lastRemoteHash = hash
@@ -1778,7 +1808,7 @@ class SyncEngine private constructor() {
             Logger.info(TAG, "Remote clipboard changed: type=${profile.type}, hash=${profile.hash?.take(12)}, textLength=${profile.text.length}")
 
             if (force || config.enableBackgroundDownload) {
-                notifyAndApplyAsync(profile)
+                notifyAndApplyAsync(profile, force)
             } else {
                 // 未开启后台下载：仅更新 profile 缓存，filePath 不变
                 lastRemoteProfile = profile
@@ -1796,7 +1826,7 @@ class SyncEngine private constructor() {
                     notifyContentChanged()
                 } else if (force || config.enableBackgroundDownload) {
                     Logger.info(TAG, "Fetch: content unchanged but file missing, re-downloading")
-                    notifyAndApplyAsync(profile)
+                    notifyAndApplyAsync(profile, force)
                 } else {
                     if (lastRemoteProfile == null) {
                         lastRemoteProfile = profile
@@ -1819,10 +1849,12 @@ class SyncEngine private constructor() {
         val name = profile.dataName ?: return false
         val ctx = appContext ?: return false
         val path = runCatching {
-            EngineStorage.resolveDownloadFile(EngineStorage.downloadsDir(ctx, config.serverStorageKey()), name).path
+            val directory = EngineStorage.downloadsDir(ctx, config.serverStorageKey())
+            val source = if (config.useRootNetworkModule) rootDownloadDir(directory, profile) else directory
+            EngineStorage.resolveDownloadFile(source, name).path
         }.getOrNull() ?: return false
         val file = java.io.File(path)
-        if (file.exists() && file.length() > 0) {
+        if (file.isFile && (config.useRootNetworkModule || file.length() > 0)) {
             lastRemoteFilePath = path
             Prefs.saveLastRemoteFilePath(ctx, path)
             Logger.info(TAG, "Remote file path restored: $path (size=${file.length()})")
@@ -1831,20 +1863,38 @@ class SyncEngine private constructor() {
         return false
     }
 
+    private fun rootDownloadDir(directory: java.io.File, profile: ProfileDto): java.io.File =
+        java.io.File(directory, "root-${HashUtils.sha256("${profile.type}|${profile.hash}|${profile.transferDataHash}")}")
+
     /** 先广播 profile 供 app 立即刷新（app 自行下载预览文件），
      *  文件下载/历史记录/自动保存放到后台协程执行，避免大文件下载阻塞 fetch 返回与轮询。 */
-    private fun notifyAndApplyAsync(profile: ProfileDto) {
+    private fun notifyAndApplyAsync(profile: ProfileDto, force: Boolean) {
         val serverKey = config.serverStorageKey()
         lastRemoteProfile = profile
         appContext?.let { Prefs.saveLastRemoteProfile(it, profile) }
         notifyContentChanged()
-        scope.launch {
-            try {
-                downloadAndApplyContent(profile, serverKey)
-            } catch (e: Exception) {
-                Logger.error(TAG, "Background download and apply failed")
+        if (config.useRootNetworkModule) {
+            scheduleRootDownload(profile, serverKey, force)
+        } else {
+            scope.launch { downloadAndApplyContent(profile, serverKey) }
+        }
+    }
+
+    @Synchronized
+    private fun scheduleRootDownload(profile: ProfileDto, serverKey: String, force: Boolean) {
+        val previous = rootDownload
+        if (previous?.first == profile && previous.second.isActive) return
+        previous?.second?.cancel()
+        val job = scope.launch {
+            rootDownloads.withLock {
+                if (serverKey == config.serverStorageKey() && profile == lastRemoteProfile &&
+                    (force || (config.enableAutoSync && config.enableBackgroundDownload)) &&
+                    (!profile.hasData || lastRemoteFilePath == null)) {
+                    downloadAndApplyContent(profile, serverKey)
+                }
             }
         }
+        rootDownload = profile to job
     }
 
     /** 上传失败重试队列是否正在重放（防重入） */
@@ -1861,18 +1911,15 @@ class SyncEngine private constructor() {
      */
     private fun flushUploadQueue(context: Context) {
         // 队列重放属于后台自动同步行为，总开关关闭时不重放（手动上传不受影响）
-        if (!config.enableAutoSync) return
+        if (!config.enableAutoSync || (config.useRootNetworkModule && !config.enableBackgroundUpload)) return
         val serverKey = config.serverStorageKey()
         if (runCatching { UploadQueue.isEmpty(context, serverKey) }.getOrDefault(true)) return
         if (!uploadQueueFlushing.compareAndSet(false, true)) return
         scope.launch {
             try {
                 while (isActive && config.enableAutoSync && config.serverStorageKey() == serverKey) {
-                    val item = if (config.useRootNetworkModule) {
-                        UploadQueue.snapshot(context, serverKey).firstOrNull { RootTextClipboardClient.supports(it.content) }
-                    } else {
-                        UploadQueue.peek(context, serverKey)
-                    } ?: break
+                    if (config.useRootNetworkModule && !config.enableBackgroundUpload) break
+                    val item = UploadQueue.peek(context, serverKey) ?: break
                     val key = UploadQueue.contentKey(item.content)
                     val ok = uploadContent(item.content, serverKey = serverKey)
                     if (ok) {
@@ -1913,18 +1960,21 @@ class SyncEngine private constructor() {
             Logger.warn(TAG, "No API client configured, skipping upload")
             return false
         }
-        if (client is RootTextClipboardClient && !RootTextClipboardClient.supports(content)) return false
 
+        var rootUploadTemporary: java.io.File? = null
         try {
             // 如果 fileUri 是 content:// URI，先复制到临时文件（putFile 需要文件路径）
             val fileUri = content.fileUri
             val uploadContent = if (content.hasData && fileUri != null &&
                 fileUri.startsWith("content://")) {
                 val context = appContext ?: return false
-                val tempFile = copyUriToTempFile(context, fileUri, content.fileName)
+                val root = client is RootClipboardClient
+                val tempFile = copyUriToTempFile(context, fileUri, content.fileName, root)
                 if (tempFile != null) {
+                    if (root) rootUploadTemporary = tempFile
                     content.copy(fileUri = tempFile.absolutePath)
                 } else {
+                    if (client is RootClipboardClient) return false
                     Logger.warn(TAG, "Failed to copy URI to temp file, uploading as text")
                     content.copy(hasData = false)
                 }
@@ -1951,7 +2001,7 @@ class SyncEngine private constructor() {
                 size = uploadContent.fileSize
             )
             appContext?.let { Prefs.saveLastRemoteProfile(it, lastRemoteProfile) }
-            lastRemoteFilePath = uploadContent.fileUri?.takeIf { it.startsWith("/") }
+            lastRemoteFilePath = uploadContent.fileUri?.takeIf { it.startsWith("/") && rootUploadTemporary == null }
             Logger.info(TAG, "Content uploaded successfully")
             return true
         } catch (e: RootNetworkException) {
@@ -1960,6 +2010,8 @@ class SyncEngine private constructor() {
         } catch (e: Exception) {
             Logger.error(TAG, "Upload failed")
             return false
+        } finally {
+            rootUploadTemporary?.delete()
         }
     }
 
@@ -1979,17 +2031,25 @@ class SyncEngine private constructor() {
     private fun copyUriToTempFile(
         context: Context,
         uriString: String,
-        fileName: String?
+        fileName: String?,
+        unique: Boolean
     ): java.io.File? {
         return try {
             val uri = android.net.Uri.parse(uriString)
-            val name = fileName ?: "temp_${System.currentTimeMillis()}"
-            val tempFile = java.io.File(EngineStorage.uploadTempDir(context), name)
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            } ?: return null
+            val directory = EngineStorage.uploadTempDir(context)
+            directory.mkdirs()
+            val tempFile = if (unique) {
+                java.io.File.createTempFile("upload-", ".part", directory)
+            } else {
+                java.io.File(directory, fileName ?: "temp_${System.currentTimeMillis()}")
+            }
+            try {
+                val source = context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("Clipboard URI unavailable")
+                source.use { input -> tempFile.outputStream().use { output -> input.copyTo(output) } }
+            } catch (e: Exception) {
+                tempFile.delete()
+                throw e
+            }
             Logger.debug(TAG, "Copied URI to temp file: $uriString -> ${tempFile.absolutePath}")
             tempFile
         } catch (e: Exception) {
@@ -2011,32 +2071,32 @@ class SyncEngine private constructor() {
         Logger.info(TAG, "downloadAndApplyContent: start, type=${profile.type}, hash=${profile.hash}, hasData=${profile.hasData}, dataName=${profile.dataName}")
 
         try {
-            var downloadedFileUri: android.net.Uri? = null
             var downloadedFilePath: String? = null
             if (profile.hasData && profile.dataName != null) {
-                // 大文件前置拦截：超过自动下载上限（autoDownloadMaxSize）时跳过下载，
-                // 避免 SystemUI 为超大文件耗费流量/IO；内容仍会写剪贴板元数据
                 val size = profile.size ?: 0
-                if (size > config.autoDownloadMaxSize) {
-                    Logger.info(TAG, "downloadAndApplyContent: skip large file ${profile.dataName} " +
-                        "(${size}B > limit ${config.autoDownloadMaxSize}B), keeping clipboard text only")
-                } else {
-                val name = profile.dataName!!
-                val destPath = EngineStorage.resolveDownloadFile(EngineStorage.downloadsDir(context, serverKey), name).path
-                Logger.info(TAG, "downloadAndApplyContent: downloading file $name")
-                client.downloadFile(name, destPath)
-                val destFile = java.io.File(destPath)
-                downloadedFileUri = android.net.Uri.fromFile(destFile)
-                downloadedFilePath = destPath
-                Logger.info(TAG, "File downloaded: $name -> $destPath (size=${destFile.length()})")
-                // downloads/ 仅保留"当前文件"：历史归档由 HistoryService 复制到 history_files/（受磁盘 LRU 管理）
-                trimDownloadsDir(context, name, serverKey)
+                if (size <= config.autoDownloadMaxSize) {
+                    val name = profile.dataName!!
+                    val directory = EngineStorage.downloadsDir(context, serverKey)
+                    val dest = if (client is RootClipboardClient) rootDownloadDir(directory, profile) else directory
+                    val destPath = EngineStorage.resolveDownloadFile(dest, name).path
+                    if (client is RootClipboardClient) {
+                        client.downloadClipboardFile(profile, destPath, config.autoDownloadMaxSize)
+                        if (client !== apiClient || profile != lastRemoteProfile) {
+                            dest.deleteRecursively()
+                            return
+                        }
+                        directory.listFiles()?.filter { it.isDirectory && it.name.startsWith("root-") && it != dest }
+                            ?.forEach { it.deleteRecursively() }
+                    } else {
+                        client.downloadFile(name, destPath)
+                        trimDownloadsDir(context, name, serverKey)
+                    }
+                    downloadedFilePath = destPath
                 }
-            } else {
-                Logger.debug(TAG, "downloadAndApplyContent: no file data, skipping download")
             }
 
             check(client === apiClient && serverKey == config.serverStorageKey()) { "Server changed during download" }
+            if (client is RootClipboardClient && profile != lastRemoteProfile) return
             // 写入剪贴板前设置 lastLocalHash，防止 listener 二次上传
             // 同时设置 lastRemoteHash，防止下次轮询把刚写入剪贴板的内容误判为新内容
             val localHash = HashUtils.sha256(profile.text)
@@ -2087,7 +2147,11 @@ class SyncEngine private constructor() {
             Logger.debug(TAG, "downloadAndApplyContent: notified app")
 
             lastSyncTime = System.currentTimeMillis()
-            Logger.info(TAG, "Remote content applied to local clipboard")
+            Logger.info(TAG, "Remote content stored locally")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RootNetworkException) {
+            Logger.warn(TAG, e.message ?: "Root clipboard download failed")
         } catch (e: Exception) {
             Logger.error(TAG, "Download and apply failed")
         }
@@ -2257,6 +2321,8 @@ class SyncEngine private constructor() {
     private fun rebuildApiClient() {
         val server = config.servers.getOrNull(config.activeServerIndex)
         val previous = clientSession
+        rootDownload?.second?.cancel()
+        rootDownload = null
         val transport = if (config.useRootNetworkModule) {
             rootNetworkTransport ?: appContext?.let { RootNetworkTransport(it, scope) }
         } else {
@@ -2267,7 +2333,7 @@ class SyncEngine private constructor() {
         clientSession = if (server != null) {
             try {
                 val client = if (config.useRootNetworkModule) {
-                    RootTextClipboardClient(server, checkNotNull(transport))
+                    RootClipboardClient(server, checkNotNull(transport))
                 } else {
                     ClientFactory.createClient(server)
                 }
@@ -2298,7 +2364,8 @@ class SyncEngine private constructor() {
         historyPushConsumer?.cancel()
         historyPushConsumer = null
 
-        if (server == null || config.useRootNetworkModule) return
+        rootPushPending.set(false)
+        if (server == null) return
         // 仅官方服务器模式且配置开启时启用
         if (server.type != ServerType.syncclipboard) {
             Logger.info(TAG, "SignalR skipped: server type=${server.type}")
@@ -2312,6 +2379,33 @@ class SyncEngine private constructor() {
         // 关闭后不应收到推送触发下载（手动同步走 HTTP，不依赖 SignalR）
         if (!config.enableAutoSync) {
             Logger.info(TAG, "SignalR skipped: auto sync disabled")
+            return
+        }
+
+        if (config.useRootNetworkModule) {
+            val transport = rootNetworkTransport ?: return
+            lateinit var push: RootSignalRClient
+            push = RootSignalRClient(
+                scope, transport, server,
+                onConnected = { connected ->
+                    if (signalRClient === push) {
+                        isSignalRConnected = connected
+                        if (connected) {
+                            rootPushPending.set(true)
+                            appContext?.let { flushUploadQueue(it) }
+                        }
+                        pollWake.trySend(Unit)
+                        notifySyncStateChanged()
+                    }
+                },
+                onChanged = {
+                    if (signalRClient === push && config.enableAutoSync && !powerPauseApplied) {
+                        rootPushPending.set(true)
+                        pollWake.trySend(Unit)
+                    }
+                }
+            )
+            signalRClient = push
             return
         }
 
@@ -2610,6 +2704,7 @@ class SyncEngine private constructor() {
                 // 返回引擎下载目录中已存在文件的 FD（跨进程零拷贝，任意大小），
                 // app 端预览免走一次网络下载。FD 由 bridge 在传输后统一关闭防泄露。
                 val fileName = data.getString("fileName")
+                val requestedHash = data.getString("hash")
                 if (fileName.isNullOrBlank()) {
                     reply(Bundle.EMPTY)
                     return@onQuery
@@ -2618,12 +2713,21 @@ class SyncEngine private constructor() {
                 try {
                     val ctx = appContext
                     if (ctx != null) {
-                        val dir = EngineStorage.downloadsDir(ctx, config.serverStorageKey())
-                        val file = java.io.File(dir, fileName)
-                        // canonical 路径校验：拒绝 ../ 穿越出下载目录
-                        if (file.canonicalPath.startsWith(dir.canonicalPath + java.io.File.separator)
-                            && file.isFile && file.length() > 0
-                        ) {
+                        val downloads = EngineStorage.downloadsDir(ctx, config.serverStorageKey())
+                        val root = config.useRootNetworkModule
+                        val profile = lastRemoteProfile
+                        val dir = if (root) {
+                            if (profile == null || !profile.hasData || profile.dataName != fileName ||
+                                (requestedHash != null && !requestedHash.equals(profile.hash, true))) {
+                                reply(Bundle.EMPTY)
+                                return@onQuery
+                            }
+                            rootDownloadDir(downloads, profile)
+                        } else {
+                            downloads
+                        }
+                        val file = EngineStorage.resolveDownloadFile(dir, fileName)
+                        if (file.isFile && (root || file.length() > 0)) {
                             pfd = android.os.ParcelFileDescriptor.open(
                                 file, android.os.ParcelFileDescriptor.MODE_READ_ONLY
                             )
@@ -2693,7 +2797,7 @@ class SyncEngine private constructor() {
                     Logger.warn(TAG, "FORCE_SYNC_HISTORY: history sync disabled")
                     reply(Bundle().apply {
                         putBoolean("started", false)
-                        putString("error", if (config.useRootNetworkModule) "Root networking supports text clipboard only" else "History sync disabled")
+                        putString("error", if (config.useRootNetworkModule) "Remote history is unavailable through the Root module" else "History sync disabled")
                     })
                 }
             }
@@ -2750,7 +2854,7 @@ class SyncEngine private constructor() {
                     withTimeout(if (rootNetwork) 12_000L else 10_000L) {
                         val client = if (rootNetwork) {
                             val transport = rootNetworkTransport ?: throw RootNetworkException("Root network helper is unavailable")
-                            RootTextClipboardClient(serverConfig, transport)
+                            RootClipboardClient(serverConfig, transport)
                         } else {
                             ClientFactory.createClient(serverConfig)
                         }
