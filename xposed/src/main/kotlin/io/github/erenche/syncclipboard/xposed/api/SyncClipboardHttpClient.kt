@@ -11,7 +11,6 @@ import io.github.erenche.syncclipboard.common.util.HashUtils
 import io.github.erenche.syncclipboard.common.util.Logger
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.forms.formData
 import io.ktor.client.request.forms.InputProvider
@@ -60,7 +59,7 @@ class SyncClipboardHttpClient(
         private const val HISTORY_API = "/api/history"
     }
 
-    private val client = httpClient ?: HttpClient(OkHttp) {
+    private val client = httpClient ?: androidHttpClient {
         install(ContentNegotiation) {
             json(Json {
                 ignoreUnknownKeys = true

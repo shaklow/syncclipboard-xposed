@@ -8,9 +8,7 @@ import io.github.erenche.syncclipboard.common.model.HistoryStatisticsDto
 import io.github.erenche.syncclipboard.common.model.ProfileDto
 import io.github.erenche.syncclipboard.common.util.HashUtils
 import io.github.erenche.syncclipboard.common.util.Logger
-import io.ktor.client.HttpClient
 import kotlinx.coroutines.cancel
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.header
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
@@ -67,8 +65,7 @@ class S3Client(
     /** 是否为自定义端点（非 AWS 默认 S3） */
     private val isCustomEndpoint: Boolean = !serviceUrl.isNullOrBlank()
 
-    private val client = HttpClient(OkHttp) {
-    }
+    private val client = androidHttpClient()
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
 

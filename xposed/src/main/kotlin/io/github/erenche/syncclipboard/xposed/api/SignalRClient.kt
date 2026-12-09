@@ -2,8 +2,6 @@ package io.github.erenche.syncclipboard.xposed.api
 
 import android.util.Base64
 import android.util.Log
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
@@ -94,7 +92,7 @@ class SignalRClient(
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val httpClient = HttpClient(OkHttp) {
+    private val httpClient = androidHttpClient {
         install(WebSockets)
     }
 
