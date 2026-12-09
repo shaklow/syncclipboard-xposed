@@ -27,6 +27,9 @@ import io.github.erenche.syncclipboard.common.util.HashUtils
 import io.github.erenche.syncclipboard.common.util.Logger
 import io.github.erenche.syncclipboard.common.util.VerificationCodeExtractor
 import io.github.erenche.syncclipboard.xposed.api.ClientFactory
+import io.github.erenche.syncclipboard.xposed.api.RootNetworkException
+import io.github.erenche.syncclipboard.xposed.api.RootNetworkTransport
+import io.github.erenche.syncclipboard.xposed.api.RootTextClipboardClient
 import io.github.erenche.syncclipboard.xposed.api.SignalRClient
 import io.github.erenche.syncclipboard.xposed.api.SyncClipboardApi
 import io.github.erenche.syncclipboard.xposed.BuildConfig
@@ -101,6 +104,8 @@ class SyncEngine private constructor() {
     private fun sessionFor(serverKey: String = config.serverStorageKey()): ClientSession? =
         clientSession?.takeIf { it.serverKey == serverKey }
     private val apiClient: SyncClipboardApi? get() = sessionFor()?.client
+    @Volatile private var rootNetworkTransport: RootNetworkTransport? = null
+    private val pollWake = Channel<Unit>(Channel.CONFLATED)
     private var appContext: Context? = null
     private val historyServices = mutableMapOf<String, HistoryService>()
 
@@ -320,7 +325,7 @@ class SyncEngine private constructor() {
                         !powerPauseApplied &&
                         !isPowerSaveModeBlocked() &&
                         !isScreenOffBlocked() &&
-                        consecutiveFailures < maxConsecutiveFailures
+                        (config.useRootNetworkModule || consecutiveFailures < maxConsecutiveFailures)
                 if (shouldPoll) {
                     // SyncClipboard 官方服务器模式 + SignalR 推送开启时，完全依赖推送，不轮询 fetch。
                     // 与 syncclipboard-mobile 行为一致：SignalR 负责实时同步，断连期间不同步，
@@ -353,7 +358,8 @@ class SyncEngine private constructor() {
                             // SignalR 在线时推送已实时合并单条记录，增量同步降为 15 分钟兜底；
                             // 离线时保持每轮执行。仅 SyncClipboard 官方服务器模式生效。
                             val server = config.servers.getOrNull(config.activeServerIndex)
-                            if (config.enableHistorySync && server?.type == ServerType.syncclipboard) {
+                            if (config.useRootNetworkModule) appContext?.let { flushUploadQueue(it) }
+                            if (config.enableHistorySync && !config.useRootNetworkModule && server?.type == ServerType.syncclipboard) {
                                 val sinceLast = android.os.SystemClock.elapsedRealtime() - lastHistorySyncAt
                                 if (!isSignalRConnected || sinceLast >= historySyncIntervalSignalRMs) {
                                     scope.launch {
@@ -367,7 +373,7 @@ class SyncEngine private constructor() {
                                 }
                             }
                         } else {
-                            consecutiveFailures++
+                            consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(maxConsecutiveFailures)
                             // 失败即停止活动标记：让状态即时反映真实连通性，
                             // 退避重试期间保持 false，成功时再恢复
                             if (isPollingActive) {
@@ -395,11 +401,13 @@ class SyncEngine private constructor() {
                 val delayMs = when {
                     consecutiveFailures in 1..retryBackoffMs.size ->
                         retryBackoffMs[consecutiveFailures - 1]
+                    config.useRootNetworkModule && consecutiveFailures >= maxConsecutiveFailures ->
+                        retryBackoffMs.last()
                     isSignalRDisconnectEnabled() ->
                         SignalRClient.PUSH_ACTIVE_POLLING_MS
                     else -> pollingIntervalMs()
                 }
-                delay(delayMs)
+                withTimeoutOrNull(delayMs) { pollWake.receive() }
             }
         }
 
@@ -435,7 +443,7 @@ class SyncEngine private constructor() {
     /** SignalR 断开功能是否可用：自动同步开启 + 官方服务器模式且开启 SignalR 推送。
      *  自动同步关闭时 SignalR 本就不应在线，息屏/省电断开逻辑无意义。 */
     private fun isSignalRDisconnectEnabled(): Boolean {
-        if (!config.enableAutoSync) return false
+        if (!config.enableAutoSync || config.useRootNetworkModule) return false
         val server = config.servers.getOrNull(config.activeServerIndex)
         return server?.type == ServerType.syncclipboard && config.enableSignalRPush
     }
@@ -770,6 +778,8 @@ class SyncEngine private constructor() {
         signalRClient = null
         clientSession?.client?.close()
         clientSession = null
+        rootNetworkTransport?.close()
+        rootNetworkTransport = null
         isSignalRConnected = false
         historyPushConsumer?.cancel()
         historyPushConsumer = null
@@ -898,7 +908,8 @@ class SyncEngine private constructor() {
                 Logger.debug(TAG, "Local clipboard changed: type=${content.type}, hash=${hash.take(12)}, textLength=${content.text.length}, hasData=${content.hasData}")
                 getHistoryService(serverKey)?.addLocalContent(content)
                 notifyContentChanged()
-                if (config.enableAutoSync && config.enableBackgroundUpload) {
+                if (config.enableAutoSync && config.enableBackgroundUpload &&
+                    (!config.useRootNetworkModule || RootTextClipboardClient.supports(content))) {
                     val uploaded = uploadContent(content, serverKey = serverKey)
                     if (!uploaded) {
                         // 上传失败：入队重试队列，网络恢复后自动重放
@@ -989,6 +1000,10 @@ class SyncEngine private constructor() {
         }
         // 配置变更后重新评估移动网络暂停状态（用户可能刚开启/关闭了移动网络断开）
         reevaluateMobileDataState()
+        if (httpChanged && (oldConfig.useRootNetworkModule || newConfig.useRootNetworkModule)) {
+            consecutiveFailures = 0
+            pollWake.trySend(Unit)
+        }
         Logger.info(TAG, "Config changed, httpRebuilt=$httpChanged, pushRebuilt=$signalRChanged, autoSync=${newConfig.enableAutoSync}")
     }
 
@@ -1037,6 +1052,7 @@ class SyncEngine private constructor() {
      * @param fullSync true 时强制全量同步（重置游标）；仅在首次启动/配置切换等场景使用。
      */
     private suspend fun syncHistory(force: Boolean = false, fullSync: Boolean = false): SyncHistoryResult {
+        if (config.useRootNetworkModule) return SyncHistoryResult(false, 0, "Root networking supports text clipboard only")
         val serverKey = config.serverStorageKey()
         val client = sessionFor(serverKey)?.client ?: return SyncHistoryResult(false, 0, "API client is null")
         val hs = getHistoryService(serverKey) ?: return SyncHistoryResult(false, 0, "History service is null")
@@ -1699,6 +1715,10 @@ class SyncEngine private constructor() {
             val fetched = client.getClipboard()
             check(client === apiClient) { "Server changed during fetch" }
             if (fetched == null) {
+                if (client is RootTextClipboardClient) {
+                    setConnected(true)
+                    return true
+                }
                 setConnected(false)
                 Logger.warn(TAG, "fetchRemoteClipboard: getClipboard returned null")
                 return false
@@ -1716,6 +1736,10 @@ class SyncEngine private constructor() {
             fetched to fetchedHash
         } catch (e: CancellationException) {
             throw e
+        } catch (e: RootNetworkException) {
+            setConnected(false)
+            Logger.warn(TAG, e.message ?: "Root clipboard fetch failed")
+            return false
         } catch (e: Exception) {
             setConnected(false)
             Logger.warn(TAG, "Remote fetch error")
@@ -1844,7 +1868,11 @@ class SyncEngine private constructor() {
         scope.launch {
             try {
                 while (isActive && config.enableAutoSync && config.serverStorageKey() == serverKey) {
-                    val item = UploadQueue.peek(context, serverKey) ?: break
+                    val item = if (config.useRootNetworkModule) {
+                        UploadQueue.snapshot(context, serverKey).firstOrNull { RootTextClipboardClient.supports(it.content) }
+                    } else {
+                        UploadQueue.peek(context, serverKey)
+                    } ?: break
                     val key = UploadQueue.contentKey(item.content)
                     val ok = uploadContent(item.content, serverKey = serverKey)
                     if (ok) {
@@ -1885,6 +1913,7 @@ class SyncEngine private constructor() {
             Logger.warn(TAG, "No API client configured, skipping upload")
             return false
         }
+        if (client is RootTextClipboardClient && !RootTextClipboardClient.supports(content)) return false
 
         try {
             // 如果 fileUri 是 content:// URI，先复制到临时文件（putFile 需要文件路径）
@@ -1925,6 +1954,9 @@ class SyncEngine private constructor() {
             lastRemoteFilePath = uploadContent.fileUri?.takeIf { it.startsWith("/") }
             Logger.info(TAG, "Content uploaded successfully")
             return true
+        } catch (e: RootNetworkException) {
+            Logger.warn(TAG, e.message ?: "Root clipboard upload failed")
+            return false
         } catch (e: Exception) {
             Logger.error(TAG, "Upload failed")
             return false
@@ -2225,9 +2257,21 @@ class SyncEngine private constructor() {
     private fun rebuildApiClient() {
         val server = config.servers.getOrNull(config.activeServerIndex)
         val previous = clientSession
+        val transport = if (config.useRootNetworkModule) {
+            rootNetworkTransport ?: appContext?.let { RootNetworkTransport(it, scope) }
+        } else {
+            rootNetworkTransport?.close()
+            null
+        }
+        rootNetworkTransport = transport
         clientSession = if (server != null) {
             try {
-                ClientSession(config.serverStorageKey(), ClientFactory.createClient(server))
+                val client = if (config.useRootNetworkModule) {
+                    RootTextClipboardClient(server, checkNotNull(transport))
+                } else {
+                    ClientFactory.createClient(server)
+                }
+                ClientSession(config.serverStorageKey(), client)
             } catch (e: Exception) {
                 Logger.warn(TAG, "Failed to create API client: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
                 null
@@ -2254,7 +2298,7 @@ class SyncEngine private constructor() {
         historyPushConsumer?.cancel()
         historyPushConsumer = null
 
-        if (server == null) return
+        if (server == null || config.useRootNetworkModule) return
         // 仅官方服务器模式且配置开启时启用
         if (server.type != ServerType.syncclipboard) {
             Logger.info(TAG, "SignalR skipped: server type=${server.type}")
@@ -2376,6 +2420,7 @@ class SyncEngine private constructor() {
      *  仅 SyncClipboard 官方服务器模式生效；WebDAV/S3 不支持历史 PATCH，仅做本地变更。 */
     private suspend fun pushSingleHistoryUpdate(id: String, serverKey: String = config.serverStorageKey()): PatchOutcome? {
         if (serverKey != config.serverStorageKey()) return PatchOutcome.FAILED
+        if (config.useRootNetworkModule) return null
         val hs = getHistoryService(serverKey) ?: return null
         val initial = hs.getByIdIncludingDeleted(id) ?: return null
         // 星标/置顶仍受历史同步开关控制；删除是用户的显式操作，始终尝试同步到服务器。
@@ -2402,6 +2447,7 @@ class SyncEngine private constructor() {
 
     /** 重试所有本地删除墓碑。删除同步独立于历史同步开关，避免关闭历史同步时服务器残留。 */
     private fun flushPendingHistoryDeletes() {
+        if (config.useRootNetworkModule) return
         if (historyDeleteFlushJob?.isActive == true) return
         val serverKey = config.serverStorageKey()
         historyDeleteFlushJob = scope.launch {
@@ -2632,7 +2678,7 @@ class SyncEngine private constructor() {
             }
 
             onQuery(BridgeKeys.FORCE_SYNC_HISTORY) {
-                if (config.enableHistorySync) {
+                if (config.enableHistorySync && !config.useRootNetworkModule) {
                     // 异步化：立即回复"已开始"，后台执行增量同步，完成后广播通知
                     // 注意：手动刷新走增量同步（force=true 等待锁，但不重置游标）
                     // 全量同步仅在首次启动/配置切换时通过 forceFullSync() 触发
@@ -2647,7 +2693,7 @@ class SyncEngine private constructor() {
                     Logger.warn(TAG, "FORCE_SYNC_HISTORY: history sync disabled")
                     reply(Bundle().apply {
                         putBoolean("started", false)
-                        putString("error", "History sync disabled")
+                        putString("error", if (config.useRootNetworkModule) "Root networking supports text clipboard only" else "History sync disabled")
                     })
                 }
             }
@@ -2690,6 +2736,7 @@ class SyncEngine private constructor() {
             }
 
             onQuery(BridgeKeys.TEST_CONNECTION) {
+                val rootNetwork = config.useRootNetworkModule
                 val serverJson: String = data.getString("server") ?: run {
                     reply(Bundle().apply {
                         putBoolean("success", false)
@@ -2700,15 +2747,25 @@ class SyncEngine private constructor() {
                 try {
                     val serverConfig = Json { ignoreUnknownKeys = true }
                         .decodeFromString(ServerConfig.serializer(), serverJson)
-                    withTimeout(10_000L) {
-                        ClientFactory.createClient(serverConfig).use { it.testConnection() }
+                    withTimeout(if (rootNetwork) 12_000L else 10_000L) {
+                        val client = if (rootNetwork) {
+                            val transport = rootNetworkTransport ?: throw RootNetworkException("Root network helper is unavailable")
+                            RootTextClipboardClient(serverConfig, transport)
+                        } else {
+                            ClientFactory.createClient(serverConfig)
+                        }
+                        client.use { it.testConnection() }
                     }
-                    reply(Bundle().apply { putBoolean("success", true) })
+                    reply(Bundle().apply {
+                        putBoolean("success", true)
+                        putBoolean("rootNetwork", rootNetwork)
+                    })
                 } catch (e: Exception) {
                     Logger.error(TAG, "Test connection failed")
                     reply(Bundle().apply {
                         putBoolean("success", false)
-                        putString("error", io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e))
+                        putBoolean("rootNetwork", rootNetwork)
+                        putString("error", if (e is RootNetworkException) e.message else io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e))
                     })
                 }
             }

@@ -1,0 +1,6 @@
+id=syncclipboard_root_network
+name=SyncClipboard Root Network
+version=0.1.0
+versionCode=1
+author=SyncClipboard Xposed contributors
+description=Runs the optional text clipboard network helper for SyncClipboard Xposed.

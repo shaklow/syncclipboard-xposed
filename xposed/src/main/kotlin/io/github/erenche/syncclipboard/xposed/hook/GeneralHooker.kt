@@ -32,7 +32,7 @@ object GeneralHooker : PackageHooker() {
             Logger.info(TAG, "App created: ${app.packageName}")
 
             // 仅在 SystemUI 中初始化 SyncEngine
-            if (app.packageName == PackageNames.SYSTEM_UI) {
+            if (app.packageName == PackageNames.SYSTEM_UI && Application.getProcessName() == PackageNames.SYSTEM_UI) {
                 initializeEngine(app)
             }
         }
@@ -52,7 +52,7 @@ object GeneralHooker : PackageHooker() {
             Logger.warn(TAG, "onHotReloaded: Application not available yet")
             return
         }
-        if (app.packageName == PackageNames.SYSTEM_UI) {
+        if (app.packageName == PackageNames.SYSTEM_UI && Application.getProcessName() == PackageNames.SYSTEM_UI) {
             initializeEngine(app)
         }
     }

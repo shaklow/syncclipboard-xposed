@@ -1,0 +1,24 @@
+# SyncClipboard Root Network
+
+可选的 KernelSU / Magisk 模块。SystemUI 继续负责剪贴板读写、本地历史和同步时机。Root 模块从开机开始运行联网助手，即使配套 App 退出，SystemUI 也能通过本地 Unix socket 发起同步。
+
+当前版本支持 Android 10+ 的 arm64 和 x86_64 设备，以及 SyncClipboard Server 和 WebDAV 的纯文本轮询同步。文件、S3、远端历史和 SignalR 需要后续迁移。App 内的手动分享上传继续使用 App 自己的网络连接。
+
+## 构建
+
+在 Linux x86_64 环境安装 Go 1.22+、`zip` 和 Android NDK `28.2.13676358`。设置 `ANDROID_HOME`，或者用 `ANDROID_NDK_HOME` 指向已安装的 NDK。从项目根目录执行：
+
+```sh
+bash root-module/build.sh
+```
+
+输出位于 `root-module/build/syncclipboard-root-network.zip`。运行 `(cd root-module/daemon && go test ./...)` 可验证本地 IPC 和 HTTP 文本同步。
+
+## 安装和验证
+
+1. 安装同一版本源码构建的 SyncClipboard Xposed APK，并在 LSPosed 中启用 `com.android.systemui` 作用域。
+2. 在 KernelSU 或 Magisk 中从存储安装模块 ZIP，重启设备。
+3. 在 App 的「设置 → 兼容性设置」中开启「使用 Root 联网模块」。配置 SyncClipboard Server 或 WebDAV，「测试连接」应显示 Root 联网模块的结果。
+4. 开启自动同步和后台上传、下载。通过系统设置强行停止配套 App，再分别测试手机复制到远端、远端复制到手机。重启 SystemUI 或联网助手后重复测试恢复情况。
+
+模块在每次开机时启动联网助手，助手退出后由启动脚本重启。SystemUI 在自己的设备加密数据目录里只保存临时 socket 地址。两端校验连接对方的 UID，凭据和内容通过连接传递。请在目标设备保持 SELinux Enforcing 的情况下验证本地 socket 连通性。

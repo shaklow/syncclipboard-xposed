@@ -28,6 +28,8 @@
 
 为 **`com.android.systemui`** 启用本模块。
 
+SystemUI 联网受限的 Root 设备可测试 [KernelSU / Magisk 联网模块](root-module/README.md)，由开机启动的助手负责纯文本同步。
+
 ## 架构
 
 同步引擎（`SyncEngine`）运行在 `com.android.systemui` 进程，通过系统 `ClipboardManager` 监听全局剪贴板变化；配套 App 经 `SyncClipboardBridge`（广播 IPC）与引擎通信。分享上传与预览下载由 App 进程直接执行，引擎维护历史库与远端内容。

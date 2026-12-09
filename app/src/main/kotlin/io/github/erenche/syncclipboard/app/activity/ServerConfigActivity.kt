@@ -801,11 +801,16 @@ private suspend fun performTestConnection(context: android.content.Context, conf
             .to(io.github.erenche.syncclipboard.common.PackageNames.SYSTEM_UI)
             .key(BridgeKeys.TEST_CONNECTION)
             .payload(payload)
-            .await(timeout = 12_000L)
+            .await(timeout = 14_000L)
         val engineResult = when {
             !reply.containsKey("success") -> context.getString(R.string.server_test_engine_unavailable)
             reply.getBoolean("success") -> context.getString(R.string.server_test_protocol_success)
             else -> context.getString(R.string.server_test_fail) + ": " + reply.getString("error").orEmpty()
         }
-        context.getString(R.string.server_test_process_results, appResult, engineResult)
+        val resultFormat = if (reply.getBoolean("rootNetwork") || Prefs.loadConfig(context).useRootNetworkModule) {
+            R.string.server_test_root_process_results
+        } else {
+            R.string.server_test_process_results
+        }
+        context.getString(resultFormat, appResult, engineResult)
     }

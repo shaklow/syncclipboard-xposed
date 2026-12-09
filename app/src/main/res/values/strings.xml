@@ -75,6 +75,7 @@
     <string name="server_test_timeout">Connection test timed out</string>
     <string name="server_test_engine_unavailable">No response; check module scopes and restart SystemUI</string>
     <string name="server_test_process_results">App: %1$s\nSystemUI: %2$s</string>
+    <string name="server_test_root_process_results">App: %1$s\nRoot network module: %2$s</string>
     <string name="server_updated">Server updated</string>
     <string name="server_added">Server added</string>
     <string name="server_test_fail">Connection failed</string>
@@ -150,6 +151,8 @@
     <!-- 兼容性设置 -->
     <string name="setting_compatibility_settings">Compatibility Settings</string>
     <string name="setting_systemui_local_network">SystemUI LAN access compatibility</string>
+    <string name="setting_root_network">Use root network module</string>
+    <string name="setting_root_network_summary">Install the KernelSU or Magisk module and reboot. Supports text polling with SyncClipboard Server and WebDAV.</string>
     <string name="setting_systemui_local_network_summary">Allow SystemUI to connect to local servers on Android 17 or later, independently of auto sync. Requires the module in the Android system scope and a device reboot after installation. Applies to the entire SystemUI UID.</string>
     <string name="setting_systemui_local_network_unsupported_summary">Requires Android 17 (API 37) or later. Unavailable on this system.</string>
 
