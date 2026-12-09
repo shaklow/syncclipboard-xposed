@@ -42,6 +42,16 @@ class NetworkClientTest {
         SyncClipboardHttpClient("https://example.test", httpClient = http(HttpStatusCode.OK, body)).use { it.testConnection() }
     }
 
+    @Test fun queryHistoryRecordsIgnoresUnknownServerFields() = runBlocking {
+        val body = """[{"tags":["work"],"title":"note","hash":"abc","text":"hello","type":"Text","createTime":"2026-11-28T08:00:00+00:00","lastModified":"2026-11-28T08:00:00+00:00","lastAccessed":"2026-11-28T08:00:00+00:00","starred":false,"pinned":false,"size":5,"hasData":false,"version":1,"isDeleted":false}]"""
+        SyncClipboardHttpClient("https://example.test", httpClient = http(HttpStatusCode.OK, body)).use {
+            val records = it.queryHistoryRecords(page = 1)
+            assertEquals(1, records.size)
+            assertEquals("abc", records.first().hash)
+            assertEquals("hello", records.first().text)
+        }
+    }
+
     @Test fun closingClientCancelsItsResources() {
         val transport = http(HttpStatusCode.OK, "{}")
         SyncClipboardHttpClient("https://example.test", httpClient = transport).close()

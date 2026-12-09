@@ -259,7 +259,7 @@ class SyncClipboardHttpClient(
                 Logger.info(TAG, "queryHistoryRecords: empty result (end of pages)")
                 return emptyList()
             }
-            val records = Json.decodeFromString(ListSerializer(HistoryRecordDto.serializer()), body)
+            val records = json.decodeFromString(ListSerializer(HistoryRecordDto.serializer()), body)
             Logger.info(TAG, "queryHistoryRecords: parsed ${records.size} records, hashes=${records.map { it.hash.take(8) }}")
             records
         } catch (e: Exception) {
