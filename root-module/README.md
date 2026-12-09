@@ -19,10 +19,21 @@ bash root-module/build.sh
 ## 安装和验证
 
 1. 安装同一版本源码构建的 SyncClipboard Xposed APK，并在 LSPosed 中启用 `com.android.systemui` 作用域。
-2. 在 KernelSU 或 Magisk 中从存储安装模块 ZIP，重启设备。
+2. 在 KernelSU 或 Magisk 中从存储安装模块 ZIP。按下文的方式启动联网助手，或重启设备。
 3. 在 App 的「设置 → 兼容性设置」中开启「使用 Root 联网模块」。配置 SyncClipboard Server 或 WebDAV，「测试连接」应显示 Root 联网模块的结果。
 4. 开启自动同步和后台上传、下载。通过系统设置强行停止配套 App，再分别测试手机复制到远端、远端复制到手机。重启 SystemUI 或联网助手后重复测试恢复情况。
 
 模块在每次开机时启动联网助手，助手退出后由启动脚本重启。SystemUI 在自己的设备加密数据目录里只保存临时 socket 地址。两端校验连接对方的 UID，凭据和内容通过连接传递。请在目标设备保持 SELinux Enforcing 的情况下验证本地 socket 连通性。
 
-在 KernelSU 或 Magisk 的模块详情中点「操作」，可以查看版本、维护者和联网助手的进程状态。升级 ZIP 后重启设备即可启用新版本。卸载前可以先在配套 App 中关闭「使用 Root 联网模块」，恢复原有联网方式。
+在 KernelSU 或 Magisk 的模块详情中点「操作」，可以查看版本、维护者和联网助手的进程状态。卸载前可以先在配套 App 中关闭「使用 Root 联网模块」，恢复原有联网方式。
+
+## 热更新
+
+- 支持热安装的 **KernelSU** 会在安装新版 ZIP 后自动启动新版联网助手。安装日志会显示启动结果。 [KernelSU 热安装文档](https://kernelsu.org/guide/module.html#hot-install)
+- **Magisk** 会按常规流程暂存新版 ZIP。安装完成后点模块的「操作」，可立即切换联网助手。模块文件在下次正常重启时由 Magisk 应用。首次从旧版升级或管理器未显示「操作」时，也可从主机运行下面的命令。 [Magisk 模块暂存说明](https://topjohnwu.github.io/Magisk/details.html#file-structure)
+
+```sh
+adb shell su -c 'sh /data/adb/modules_update/syncclipboard_root_network/hotinstall.sh'
+```
+
+切换时已有的本地连接会断开一次，SystemUI 会在后续同步时重连。若设备上的 KernelSU 不支持热安装，按管理器提示重启即可生效。

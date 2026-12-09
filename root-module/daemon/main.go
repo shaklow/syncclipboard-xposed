@@ -24,6 +24,7 @@ const (
 )
 
 var socketName = regexp.MustCompile(`^syncclipboard\.root\.v1\.[a-f0-9]{32}$`)
+var moduleVersion = "dev"
 
 type server struct {
 	Type     string  `json:"type"`
@@ -53,6 +54,11 @@ type response struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println(moduleVersion)
+		return
+	}
+
 	client := &http.Client{
 		Timeout: 8 * time.Second,
 		Transport: &http.Transport{

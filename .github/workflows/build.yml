@@ -120,6 +120,9 @@ jobs:
         working-directory: root-module/daemon
         run: go test -race ./...
 
+      - name: Test module hot updates
+        run: bash root-module/test-hot-update.sh
+
       - name: Install Android NDK
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
