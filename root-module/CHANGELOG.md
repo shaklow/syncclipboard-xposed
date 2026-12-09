@@ -1,11 +1,5 @@
 # SyncClipboard Root Network 更新记录
 
-## v0.1.4
-
-- 支持 SyncClipboard Server 的 SignalR 推送、断线轮询和重连补拉。
-- 新增 S3 兼容存储后端，使用 SigV4、可选对象前缀以及现有对象路径。
-- 三种后端均支持图片和单文件的自动上传与下载，遵循 App 的后台开关和下载上限。
-
 ## v0.1.3
 
 - 支持 KernelSU 热安装回调，在系统继续运行时切换联网助手。

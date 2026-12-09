@@ -49,12 +49,12 @@ import kotlinx.serialization.json.put
  *
  * 仅支持 SyncClipboard 官方服务器模式，WebDAV/S3 不创建此客户端。
  */
-internal class SignalRClient(
+class SignalRClient(
     private val baseUrl: String,
     private val username: String?,
     private val password: String?,
     private val hubPath: String = DEFAULT_HUB_PATH
-) : ClipboardPush {
+) {
     companion object {
         private const val TAG = "SignalRClient"
         private const val DEFAULT_HUB_PATH = "/SyncClipboardHub"
@@ -153,7 +153,7 @@ internal class SignalRClient(
     }
 
     /** 启动 SignalR 连接（带自动重连） */
-    override fun start() {
+    fun start() {
         if (connectionJob?.isActive == true) {
             Logger.info(TAG, "start: already running")
             return
@@ -192,7 +192,7 @@ internal class SignalRClient(
     }
 
     /** 停止连接 */
-    override fun stop() {
+    fun stop() {
         isStopped = true
         connectionJob?.cancel()
         connectionJob = null
@@ -201,7 +201,7 @@ internal class SignalRClient(
     }
 
     /** 释放资源 */
-    override fun dispose() {
+    fun dispose() {
         stop()
         scope.cancel()
         httpClient.close()

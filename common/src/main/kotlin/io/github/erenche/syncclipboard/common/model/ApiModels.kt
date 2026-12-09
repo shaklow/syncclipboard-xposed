@@ -18,9 +18,7 @@ data class ProfileDto(
     /** 数据文件名 */
     val dataName: String? = null,
     /** 文件大小（字节） */
-    val size: Long? = null,
-    /** SHA-256 of the transmitted bytes, when supplied by the server. */
-    val transferDataHash: String? = null
+    val size: Long? = null
 )
 
 /**

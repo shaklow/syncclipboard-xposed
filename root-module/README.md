@@ -4,9 +4,7 @@
 
 可选的 KernelSU / Magisk 模块。SystemUI 继续负责剪贴板读写、本地历史和同步时机。Root 模块从开机开始运行联网助手，即使配套 App 退出，SystemUI 也能通过本地 Unix socket 发起同步。
 
-当前版本支持 Android 10+ 的 arm64 和 x86_64 设备。SyncClipboard Server、WebDAV 和 S3 均可自动同步文本、图片和单文件。SyncClipboard Server 支持 SignalR 实时推送，断线时回退到轮询，重连后补拉。WebDAV 和 S3 使用轮询。
-
-图片和文件下载后进入本地历史，可按 App 设置自动保存到相册或下载目录。自动传输遵循自动同步、后台上传和后台下载开关，以及自动下载大小上限。App 内的预览和手动分享可继续使用 App 自己的网络连接。远端历史 API 和 Group 文件组留待后续版本。
+当前版本支持 Android 10+ 的 arm64 和 x86_64 设备，以及 SyncClipboard Server 和 WebDAV 的纯文本轮询同步。文件、S3、远端历史和 SignalR 需要后续迁移。App 内的手动分享上传继续使用 App 自己的网络连接。
 
 ## 构建
 
@@ -16,13 +14,13 @@
 bash root-module/build.sh
 ```
 
-输出位于 `root-module/build/syncclipboard-root-network.zip`。运行 `(cd root-module/daemon && go test ./...)` 可验证本地 IPC、三种后端的附件传输、下载上限及 SignalR。
+输出位于 `root-module/build/syncclipboard-root-network.zip`。运行 `(cd root-module/daemon && go test ./...)` 可验证本地 IPC 和 HTTP 文本同步。
 
 ## 安装和验证
 
 1. 安装同一版本源码构建的 SyncClipboard Xposed APK，并在 LSPosed 中启用 `com.android.systemui` 作用域。
 2. 在 KernelSU 或 Magisk 中从存储安装模块 ZIP。按下文的方式启动联网助手，或重启设备。
-3. 在 App 的「设置 → 兼容性设置」中开启「使用 Root 联网模块」。配置 SyncClipboard Server、WebDAV 或 S3，「测试连接」应显示 Root 联网模块的结果。
+3. 在 App 的「设置 → 兼容性设置」中开启「使用 Root 联网模块」。配置 SyncClipboard Server 或 WebDAV，「测试连接」应显示 Root 联网模块的结果。
 4. 开启自动同步和后台上传、下载。通过系统设置强行停止配套 App，再分别测试手机复制到远端、远端复制到手机。重启 SystemUI 或联网助手后重复测试恢复情况。
 
 模块在每次开机时启动联网助手，助手退出后由启动脚本重启。SystemUI 在自己的设备加密数据目录里只保存临时 socket 地址。两端校验连接对方的 UID，凭据和内容通过连接传递。请在目标设备保持 SELinux Enforcing 的情况下验证本地 socket 连通性。

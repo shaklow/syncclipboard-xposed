@@ -152,7 +152,7 @@
     <string name="setting_compatibility_settings">Compatibility Settings</string>
     <string name="setting_systemui_local_network">SystemUI LAN access compatibility</string>
     <string name="setting_root_network">Use root network module</string>
-    <string name="setting_root_network_summary">Requires the KernelSU or Magisk companion. Supports SyncClipboard Server, WebDAV, and S3, including images and files. SyncClipboard Server can use SignalR push.</string>
+    <string name="setting_root_network_summary">Install the KernelSU or Magisk module and reboot. Supports text polling with SyncClipboard Server and WebDAV.</string>
     <string name="setting_systemui_local_network_summary">Allow SystemUI to connect to local servers on Android 17 or later, independently of auto sync. Requires the module in the Android system scope and a device reboot after installation. Applies to the entire SystemUI UID.</string>
     <string name="setting_systemui_local_network_unsupported_summary">Requires Android 17 (API 37) or later. Unavailable on this system.</string>
 

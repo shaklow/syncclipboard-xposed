@@ -1,7 +1,7 @@
 package main
 
 import (
-	"context"
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -18,53 +18,39 @@ import (
 )
 
 const (
-	systemUIData   = "/data/user_de/0/com.android.systemui"
-	rendezvous     = "syncclipboard-root-network-v1"
-	fileRendezvous = "syncclipboard-root-files-v1"
-	pushRendezvous = "syncclipboard-root-push-v1"
-	maxFrame       = 1 << 20
+	systemUIData = "/data/user_de/0/com.android.systemui"
+	rendezvous   = "/no_backup/syncclipboard-root-network-v1"
+	maxFrame     = 1 << 20
 )
 
 var socketName = regexp.MustCompile(`^syncclipboard\.root\.v1\.[a-f0-9]{32}$`)
 var moduleVersion = "dev"
 
 type server struct {
-	Type      string  `json:"type"`
-	URL       string  `json:"url"`
-	Username  *string `json:"username"`
-	Password  *string `json:"password"`
-	Region    string  `json:"region"`
-	Bucket    string  `json:"bucketName"`
-	Prefix    string  `json:"objectPrefix"`
-	PathStyle bool    `json:"forcePathStyle"`
+	Type     string  `json:"type"`
+	URL      string  `json:"url"`
+	Username *string `json:"username"`
+	Password *string `json:"password"`
 }
 
 type profile struct {
-	Type             string  `json:"type"`
-	Hash             *string `json:"hash,omitempty"`
-	Text             *string `json:"text"`
-	HasData          bool    `json:"hasData"`
-	DataName         *string `json:"dataName,omitempty"`
-	Size             *int64  `json:"size,omitempty"`
-	TransferDataHash string  `json:"transferDataHash,omitempty"`
-	SyncedAt         string  `json:"syncedAt,omitempty"`
+	Type     string  `json:"type"`
+	Hash     *string `json:"hash,omitempty"`
+	Text     *string `json:"text"`
+	HasData  bool    `json:"hasData"`
+	DataName *string `json:"dataName,omitempty"`
+	Size     *int64  `json:"size,omitempty"`
 }
 
 type request struct {
 	Operation string   `json:"operation"`
 	Server    server   `json:"server"`
 	Profile   *profile `json:"profile"`
-	Media     bool     `json:"media"`
-	FileName  string   `json:"fileName"`
-	Size      *int64   `json:"size"`
-	MaxSize   *int64   `json:"maxSize"`
 }
 
 type response struct {
 	Profile *profile `json:"profile,omitempty"`
 	Error   string   `json:"error,omitempty"`
-	Size    *int64   `json:"size,omitempty"`
-	Event   string   `json:"event,omitempty"`
 }
 
 func main() {
@@ -74,26 +60,19 @@ func main() {
 	}
 
 	client := &http.Client{
-
+		Timeout: 8 * time.Second,
 		Transport: &http.Transport{
-			DialContext:           (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
-			ForceAttemptHTTP2:     true,
-			IdleConnTimeout:       30 * time.Second,
-			ResponseHeaderTimeout: 8 * time.Second,
-			MaxIdleConns:          4,
+			DialContext:       (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
+			ForceAttemptHTTP2: true,
+			IdleConnTimeout:   30 * time.Second,
+			MaxIdleConns:      4,
 		},
 		CheckRedirect: followClipboardReadRedirect,
 	}
-	go runEndpoint(fileRendezvous, func(conn net.Conn) { serveFiles(conn, client) })
-	go runEndpoint(pushRendezvous, func(conn net.Conn) { servePush(conn, client) })
-	runEndpoint(rendezvous, func(conn net.Conn) { serve(conn, client) })
-}
-
-func runEndpoint(marker string, handle func(net.Conn)) {
 	for {
-		conn, err := connectSystemUI(marker)
+		conn, err := connectSystemUI()
 		if err == nil {
-			handle(conn)
+			serve(conn, client)
 			conn.Close()
 		}
 		time.Sleep(2 * time.Second)
@@ -103,8 +82,7 @@ func runEndpoint(marker string, handle func(net.Conn)) {
 func followClipboardReadRedirect(next *http.Request, via []*http.Request) error {
 	first := via[0]
 	last := via[len(via)-1]
-	if first.Method != http.MethodGet || len(via) >= 10 || next.URL.User != nil ||
-		first.Header.Get("X-Amz-Date") != "" || first.Header.Get("Upgrade") != "" {
+	if first.Method != http.MethodGet || len(via) >= 10 || next.URL.User != nil {
 		return http.ErrUseLastResponse
 	}
 	sameOrigin := first.URL.Scheme == next.URL.Scheme &&
@@ -131,7 +109,7 @@ func clipboardURLPort(u *url.URL) string {
 	return "80"
 }
 
-func connectSystemUI(markerName string) (*net.UnixConn, error) {
+func connectSystemUI() (*net.UnixConn, error) {
 	info, err := os.Stat(systemUIData)
 	if err != nil {
 		return nil, err
@@ -140,7 +118,7 @@ func connectSystemUI(markerName string) (*net.UnixConn, error) {
 	if owner == 0 {
 		return nil, errors.New("SystemUI data directory has no app owner")
 	}
-	marker, err := os.OpenFile(systemUIData+"/no_backup/"+markerName, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	marker, err := os.OpenFile(systemUIData+rendezvous, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -192,53 +170,118 @@ func checkPeerUID(socket *net.UnixConn, uid uint32) error {
 
 func serve(conn net.Conn, client *http.Client) {
 	for {
-		req, err := readRequest(conn)
+		var length uint32
+		if err := binary.Read(conn, binary.BigEndian, &length); err != nil || length == 0 || length > maxFrame {
+			return
+		}
+		conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		body := make([]byte, length)
+		if _, err := io.ReadFull(conn, body); err != nil {
+			return
+		}
+		conn.SetReadDeadline(time.Time{})
+		var req request
+		if err := json.Unmarshal(body, &req); err != nil {
+			return
+		}
+		reply, err := json.Marshal(transfer(client, req))
 		if err != nil {
 			return
 		}
-		if writeResponse(conn, transfer(client, req)) != nil {
+		if len(reply) > maxFrame {
+			reply = []byte(`{"error":"Remote clipboard exceeds the IPC limit"}`)
+		}
+		conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		if err := binary.Write(conn, binary.BigEndian, uint32(len(reply))); err != nil {
+			return
+		}
+		if _, err := conn.Write(reply); err != nil {
 			return
 		}
 	}
 }
 
-func readRequest(conn net.Conn) (request, error) {
-	var req request
-	var length uint32
-	if err := binary.Read(conn, binary.BigEndian, &length); err != nil {
-		return req, err
-	}
-	if length == 0 || length > maxFrame {
-		return req, errors.New("invalid IPC frame length")
-	}
-	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-	defer conn.SetReadDeadline(time.Time{})
-	body := make([]byte, length)
-	if _, err := io.ReadFull(conn, body); err != nil {
-		return req, err
-	}
-	err := json.Unmarshal(body, &req)
-	return req, err
-}
-
-func writeResponse(conn net.Conn, result response) error {
-	reply, err := json.Marshal(result)
-	if err != nil {
-		return err
-	}
-	if len(reply) > maxFrame {
-		reply = []byte(`{"error":"Remote clipboard exceeds the IPC limit"}`)
-	}
-	conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
-	if err := binary.Write(conn, binary.BigEndian, uint32(len(reply))); err != nil {
-		return err
-	}
-	_, err = conn.Write(reply)
-	return err
-}
-
 func transfer(client *http.Client, req request) response {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	return transferProfile(ctx, client, req, false)
+	if req.Server.Type != "syncclipboard" && req.Server.Type != "webdav" {
+		return response{Error: "Root networking supports SyncClipboard Server and WebDAV"}
+	}
+	base, err := url.Parse(req.Server.URL)
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||
+		base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
+		return response{Error: "Invalid HTTP server URL"}
+	}
+	endpoint := strings.TrimRight(base.String(), "/") + "/SyncClipboard.json"
+	const propfind = "PROPFIND"
+	var method string
+	var body io.Reader
+	switch req.Operation {
+	case "get", "test":
+		method = http.MethodGet
+		if req.Operation == "test" && req.Server.Type == "webdav" {
+			method = propfind
+			endpoint = base.String()
+		}
+	case "put":
+		method = http.MethodPut
+		if !isText(req.Profile) {
+			return response{Error: "Root networking can only upload text"}
+		}
+		data, err := json.Marshal(req.Profile)
+		if err != nil {
+			return response{Error: "Invalid text clipboard"}
+		}
+		body = bytes.NewReader(data)
+	default:
+		return response{Error: "Unknown clipboard operation"}
+	}
+	httpReq, err := http.NewRequest(method, endpoint, body)
+	if err != nil {
+		return response{Error: "Invalid HTTP request"}
+	}
+	if req.Server.Username != nil && req.Server.Password != nil {
+		httpReq.SetBasicAuth(*req.Server.Username, *req.Server.Password)
+	}
+	if method == http.MethodPut {
+		httpReq.Header.Set("Content-Type", "application/json")
+	}
+	if method == propfind {
+		httpReq.Header.Set("Depth", "0")
+	}
+	res, err := client.Do(httpReq)
+	if err != nil {
+		return response{Error: "Clipboard server is unreachable"}
+	}
+	defer res.Body.Close()
+	if method == propfind {
+		if res.StatusCode != http.StatusMultiStatus {
+			return response{Error: fmt.Sprintf("WebDAV server returned HTTP %d", res.StatusCode)}
+		}
+		return response{}
+	}
+	if res.StatusCode == http.StatusNotFound && method == http.MethodGet && req.Server.Type == "webdav" {
+		return response{}
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return response{Error: fmt.Sprintf("Clipboard server returned HTTP %d", res.StatusCode)}
+	}
+	if method == http.MethodPut {
+		return response{}
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxFrame+1))
+	if err != nil || len(data) > maxFrame {
+		return response{Error: "Could not read remote clipboard"}
+	}
+	var remote *profile
+	if json.Unmarshal(data, &remote) != nil || remote == nil || remote.Type == "" {
+		return response{Error: "Invalid remote clipboard JSON"}
+	}
+	if req.Operation == "test" || !isText(remote) {
+		return response{}
+	}
+	return response{Profile: remote}
+}
+
+func isText(data *profile) bool {
+	return data != nil && data.Type == "Text" && data.Text != nil && !data.HasData &&
+		(data.DataName == nil || strings.TrimSpace(*data.DataName) == "")
 }

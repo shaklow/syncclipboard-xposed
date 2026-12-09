@@ -1,6 +1,6 @@
 id=syncclipboard_root_network
 name=SyncClipboard Root Network
-version=v0.1.4
-versionCode=5
+version=v0.1.3
+versionCode=4
 author=Erenche (shaklow)
-description=SyncClipboard Xposed network companion. Syncs text, images and files via SyncClipboard Server, WebDAV or S3. Includes SignalR push.
+description=Network companion for SyncClipboard Xposed. Syncs text with SyncClipboard Server and WebDAV via a standalone Root service.

@@ -28,7 +28,7 @@
 
 为 **`com.android.systemui`** 启用本模块。
 
-SystemUI 联网受限的 Root 设备可测试 [KernelSU / Magisk 联网模块](root-module/README.md)，由开机启动的助手连接 SyncClipboard Server、WebDAV 或 S3，同步文本、图片和单文件。SyncClipboard Server 可使用 SignalR 推送。
+SystemUI 联网受限的 Root 设备可测试 [KernelSU / Magisk 联网模块](root-module/README.md)，由开机启动的助手负责纯文本同步。
 
 ## 架构
 

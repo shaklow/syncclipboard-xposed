@@ -23,11 +23,8 @@ for arch in arm64 amd64; do
         -o "$stage/bin/syncclipboard-root-network-$arch" .)
 done
 
-websocket_source=$(cd daemon && go list -m -f '{{.Dir}}' github.com/coder/websocket)
-install -m 644 "$websocket_source/LICENSE.txt" "$stage/LICENSE-coder-websocket.txt"
-
 (cd "$stage" && zip -q -r syncclipboard-root-network.zip \
     module.prop skip_mount customize.sh module-lib.sh service.sh action.sh uninstall.sh hotinstall.sh \
-    README.md CHANGELOG.md LICENSE LICENSE-coder-websocket.txt bin)
+    README.md CHANGELOG.md LICENSE bin)
 mv -- "$stage/syncclipboard-root-network.zip" "$output"
 printf '%s\n' "$output"

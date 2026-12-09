@@ -92,7 +92,7 @@ class HistoryService(context: Context, val serverKey: String) {
      * 本地剪贴板变化时调用。
      * syncStatus = LocalOnly，如有文件复制到持久化历史目录。
      */
-    fun addLocalContent(content: ClipboardContent): HistoryItem? {
+    fun addLocalContent(content: ClipboardContent) {
         val hash = (content.profileHash ?: computeHashForContent(content)).lowercase()
         Logger.info(TAG, "addLocalContent: type=${content.type}, hash=${hash.take(12)}, textLength=${content.text.length}, hasData=${content.hasData}")
         db.runInTransaction {
@@ -137,7 +137,6 @@ class HistoryService(context: Context, val serverKey: String) {
                 if (fileUri != null) enforceDiskLimit()
             }
         }
-        return if (content.hasData) dao.getByProfileHash(hash)?.toModel() else null
     }
 
     /**

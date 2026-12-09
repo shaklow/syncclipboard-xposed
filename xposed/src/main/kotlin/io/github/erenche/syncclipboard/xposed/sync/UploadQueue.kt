@@ -17,8 +17,8 @@ import kotlinx.serialization.json.Json
  * 引擎触发重放，队列按服务器隔离，避免切换服务器后误上传。
  *
  * 持久化到 SharedPreferences（JSON）：SystemUI 进程重启后队列仍在。
- * Root 模式优先引用本地历史归档。仅有原始 content:// URI 时，重启后可能失去读取权限，
- * 重试时按普通失败处理。
+ * 注意：文件类内容保存的是原始 content:// URI，重启后可能失去读取权限，
+ * 重试时读取失败会跳过该条（尽力而为）。
  */
 @Serializable
 data class QueuedUpload(
