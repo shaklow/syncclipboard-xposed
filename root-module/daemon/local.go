@@ -57,6 +57,19 @@ func (d *syncDaemon) localAction(key string, q localQuery, p *profile) (response
 		st.Delivery = 0
 		st.Events = nil
 		return output(d.report(key, st, 0).Engine), nil
+	case "verify":
+		for _, v := range q.Items {
+			var n int
+			if l.db.QueryRow("SELECT count(*) FROM entries WHERE owner=? AND hash=?", key, strings.ToLower(v.Hash)).Scan(&n) != nil || n != 1 {
+				return output(false), nil
+			}
+			if v.Data {
+				if _, err := os.Stat(l.asset(key, v.Hash)); err != nil {
+					return output(false), nil
+				}
+			}
+		}
+		return output(true), nil
 	case "probe":
 		return output(map[string]any{"imported": l.meta(key, "imported") == "1"}), nil
 	case "import":
@@ -161,7 +174,9 @@ func (d *syncDaemon) localAction(key string, q localQuery, p *profile) (response
 		d.configMu.Lock()
 		defer d.configMu.Unlock()
 		d.activate(request{Engine: &engineSettings{}})
-		os.Remove(d.configPath)
+		if d.binding == nil {
+			os.Remove(d.configPath)
+		}
 		d.publisher.Lock()
 		defer d.publisher.Unlock()
 		d.spool.Lock()

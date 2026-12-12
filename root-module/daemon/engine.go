@@ -64,6 +64,7 @@ type engineStatus struct {
 }
 
 type syncDaemon struct {
+	binding    *request
 	configPath string
 	configMu   sync.Mutex
 	configured bool

@@ -49,7 +49,6 @@ class HistoryService(context: Context, val serverKey: String) {
     private val db = AppDatabase.getInstance(ctx, serverKey)
     private val dao = db.historyItemDao()
 
-    fun migrationBatch(offset: Int) = dao.migrationBatch(offset).map { it.toModel() }
 
     fun observeAll(): Flow<List<HistoryItem>> =
         dao.observeAll().map { list -> list.map { it.toModel() } }

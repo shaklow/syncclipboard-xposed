@@ -25,6 +25,12 @@ func serveFilesWithEngine(conn net.Conn, client *http.Client, engine *syncDaemon
 		if err != nil {
 			return
 		}
+		if !engine.resolve(&req) {
+			if writeResponse(conn, response{Error: "Stale server reference"}) != nil {
+				return
+			}
+			continue
+		}
 		if req.Operation != "cacheImport" && req.Operation != "cacheRead" && req.Operation != "historyDownloadFile" && !validFileName(req.FileName) {
 			if writeResponse(conn, response{Error: "Invalid clipboard filename"}) != nil {
 				return

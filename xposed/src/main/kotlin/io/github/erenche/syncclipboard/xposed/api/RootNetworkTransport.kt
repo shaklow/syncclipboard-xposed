@@ -170,8 +170,6 @@ internal class RootNetworkTransport(
     }
 
     private var afterEvent = 0L
-    private data class Applied(val server: ServerConfig, val key: String, val settings: RootEngineSettings, val session: Long)
-    private var applied: Applied? = null
     private var events: Endpoint? = null
     private var watcher: Job? = null
     @Volatile var watching = false
@@ -219,32 +217,13 @@ internal class RootNetworkTransport(
         }
     }
 
-    // Serialized by SyncEngine.rootConfiguration. Cache only a successfully applied session.
-    suspend fun configure(
-        server: ServerConfig, key: String, settings: RootEngineSettings, isOpen: () -> Boolean
-    ): RootEngineStatus {
-        val cached = applied?.takeIf { it.key == key && it.settings == settings && it.server == server }
-        applied = null
-        val previous = io.github.erenche.syncclipboard.common.Prefs.loadLastRemoteProfile(context)
-        val seed = previous?.hash?.takeIf {
-            !previous.hasData || io.github.erenche.syncclipboard.common.Prefs.loadLastRemoteFilePath(context)?.let { path -> File(path).isFile } == true
+    suspend fun bridgeState(key: String, settings: RootEngineSettings, isOpen: () -> Boolean): RootEngineStatus {
+        val state = engine.exchange(Request("bridgeState", null, engineKey = key,
+            engine = settings, afterEvent = afterEvent), isOpen) { wire ->
+            wire.response().checked().engine ?: throw IOException("Missing Root sync state")
         }
-        val request = Request("engineSync", if (settings.enabled) server.toTarget() else null,
-            engineKey = key, engine = settings, afterEvent = afterEvent, previous = seed)
-        val state = engine.exchange(
-            if (cached == null) request else Request("engineState", null, engineKey = key,
-                session = cached.session, afterEvent = afterEvent), isOpen
-        ) { wire ->
-            var result = wire.response()
-            if (cached != null && result.event == "configure") {
-                if (!isOpen()) throw RootNetworkException("Clipboard server changed")
-                wire.request(request)
-                result = wire.response()
-            }
-            result.checked().engine ?: throw IOException("Missing Root sync state")
-        }
+        check(state.native && state.delivery != null)
         if (state.watch) startWatcher()
-        if (state.session != 0L && settings.enabled) applied = Applied(server, key, settings, state.session)
         for (event in state.events) {
             if (event.id <= afterEvent) continue
             io.github.erenche.syncclipboard.common.util.Logger.root(event.at, event.action, event.failure)
@@ -253,10 +232,13 @@ internal class RootNetworkTransport(
         return state
     }
 
-    suspend fun applyFromApp(server: ServerConfig?, key: String, settings: RootEngineSettings) {
+    suspend fun applyFromApp(server: ServerConfig?, key: String, settings: RootEngineSettings, bind: Boolean) {
         check(appLane)
-        engine.exchange(Request("appApply", server?.takeIf { settings.enabled }?.toTarget(),
-            engineKey = key, engine = settings), { !closed }) { it.response().checked() }
+        engine.exchange(Request(if (bind) "appBind" else "appApply", server?.takeIf { bind }?.toTarget(),
+            engineKey = key, engine = settings), { !closed }) {
+            val response = it.response().checked()
+            if (bind) check(response.event == "bound") { "Update Root module" }
+        }
     }
 
     suspend fun local(key: String, payload: JsonElement, profile: ProfileDto? = null): JsonElement =
@@ -266,7 +248,7 @@ internal class RootNetworkTransport(
 
     suspend fun importFile(key: String, hash: String, file: File) {
         sendFile(Request("cacheImport", null, engineKey = key, historyId = hash,
-            size = file.length()), file, null) { !closed }
+            size = file.length(), dataHash = file.inputStream().use { io.github.erenche.syncclipboard.common.util.HashUtils.sha256(it) }), file, null) { !closed }
     }
 
     suspend fun readCache(key: String, hash: String, path: String, limit: Long?,
@@ -344,7 +326,7 @@ internal class RootNetworkTransport(
         val historyId: String? = null, val page: Int = 0, val modifiedAfter: String? = null,
         val types: Int = 0, val payload: JsonElement? = null, val dataHash: String? = null,
         val engineKey: String? = null, val engine: RootEngineSettings? = null, val afterEvent: Long = 0,
-        val session: Long = 0, val previous: String? = null
+        val session: Long = 0
     )
 
     @Serializable

@@ -3,7 +3,6 @@ package io.github.erenche.syncclipboard.xposed.api
 import android.os.Bundle
 import io.github.erenche.syncclipboard.common.model.*
 import io.github.erenche.syncclipboard.common.util.HashUtils
-import io.github.erenche.syncclipboard.xposed.history.HistoryService
 import kotlinx.serialization.json.*
 import java.io.File
 
@@ -19,26 +18,16 @@ internal class RootArchive(private val transport: RootNetworkTransport, private 
 
     suspend fun imported() = command("probe").jsonObject["imported"]?.jsonPrimitive?.boolean == true
 
-    suspend fun migrate(old: HistoryService, historyRoot: File) {
-        if (imported()) return
-        var offset = 0
-        while (true) {
-            val batch = old.migrationBatch(offset)
-            if (batch.isEmpty()) break
-            for (v in batch) {
-                if (!v.hasData || v.isDeleted) continue
-                val file = v.fileUri?.let { File(it).canonicalFile } ?: continue
-                if (file.isFile && file.startsWith(historyRoot.canonicalFile)) {
-                    transport.importFile(key, v.profileHash, file)
-                }
-            }
-            val records = batch.map { codec.encodeToJsonElement(HistoryItem.serializer(), it.copy(fileUri = null)) }
-            if (records.sumOf { it.toString().length } > 180_000) {
-                records.forEach { command("import") { put("items", JsonArray(listOf(it))) } }
-            } else command("import") { put("items", JsonArray(records)) }
-            offset += batch.size
+    suspend fun copyAsset(hash: String, file: File) = transport.importFile(key, hash, file)
+
+    suspend fun importVerified(batch: List<JsonObject>) {
+        if (batch.size > 1 && batch.sumOf { it.toString().length } > 180_000) {
+            batch.forEach { importVerified(listOf(it)) }
+            return
         }
-        command("commit")
+        command("import") { put("items", JsonArray(batch)) }
+        val hashes = batch.map { row -> buildJsonObject { put("profileHash", row.getValue("profileHash")) } }
+        check(command("verify") { put("items", JsonArray(hashes)) }.jsonPrimitive.boolean)
     }
 
     suspend fun page(args: Bundle): Bundle {

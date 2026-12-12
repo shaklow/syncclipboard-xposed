@@ -114,15 +114,15 @@ func main() {
 	engine.lib = lib
 	engine.configPath = filepath.Join(lib.dir, "settings.bin")
 	go engine.restore()
-	go runEndpoint("syncclipboard-root-app-v1", func(conn net.Conn) { serveWithEngine(conn, client, engine) })
+	go runEndpoint("syncclipboard-root-app-v1", func(conn net.Conn) { serveWithEngine(conn, client, engine, true) })
 	go runEndpoint("syncclipboard-root-app-files-v1", func(conn net.Conn) { serveFilesWithEngine(conn, client, engine) })
 	go runEndpoint("syncclipboard-root-app-network-v1", func(conn net.Conn) { serve(conn, client) })
 	go engine.expire()
 	go runEndpoint("syncclipboard-root-events-v1", engine.serveChanges)
 	go runEndpoint(fileRendezvous, func(conn net.Conn) { serveFilesWithEngine(conn, client, engine) })
-	go runEndpoint("syncclipboard-root-engine-v1", func(conn net.Conn) { serveWithEngine(conn, client, engine) })
+	go runEndpoint("syncclipboard-root-engine-v1", func(conn net.Conn) { serveWithEngine(conn, client, engine, false) })
 	go runEndpoint(pushRendezvous, func(conn net.Conn) { servePush(conn, client) })
-	runEndpoint(rendezvous, func(conn net.Conn) { serve(conn, client) })
+	runEndpoint(rendezvous, func(conn net.Conn) { serveWithEngine(conn, client, engine, false) })
 }
 
 func runEndpoint(marker string, handle func(net.Conn)) {
@@ -231,10 +231,10 @@ func checkPeerUID(socket *net.UnixConn, uid uint32) error {
 }
 
 func serve(conn net.Conn, client *http.Client) {
-	serveWithEngine(conn, client, nil)
+	serveWithEngine(conn, client, nil, false)
 }
 
-func serveWithEngine(conn net.Conn, client *http.Client, engine *syncDaemon) {
+func serveWithEngine(conn net.Conn, client *http.Client, engine *syncDaemon, app bool) {
 	for {
 		req, err := readRequest(conn)
 		if err != nil {
@@ -242,6 +242,14 @@ func serveWithEngine(conn net.Conn, client *http.Client, engine *syncDaemon) {
 		}
 		var reply response
 		switch {
+		case !app && (req.Operation == "appApply" || req.Operation == "appBind"):
+			reply.Error = "App control channel required"
+		case engine != nil && req.Operation == "appBind":
+			reply = engine.bind(req)
+		case engine != nil && req.Operation == "bridgeState":
+			reply = engine.bridgeState(req)
+		case !engine.resolve(&req):
+			reply.Error = "Stale server reference"
 		case engine != nil && req.Operation == "appApply":
 			reply = engine.configure(req)
 		case engine != nil && req.Operation == "local":

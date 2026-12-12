@@ -806,7 +806,19 @@ private suspend fun performTestConnection(context: android.content.Context, conf
             context.getString(R.string.server_test_fail) + ": ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}"
         }
         val payload = Bundle().apply { putString("server", Json.encodeToString(ServerConfig.serializer(), config)) }
-        val reply = SyncClipboardBridge.with(context)
+        val reply = if (Prefs.loadConfig(context).useRootNetworkModule) {
+            Bundle().apply {
+                putBoolean("rootNetwork", true)
+                try {
+                    io.github.erenche.syncclipboard.xposed.api.RootControl.test(context, config)
+                    putBoolean("success", true)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    putBoolean("success", false)
+                    putString("error", io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e))
+                }
+            }
+        } else SyncClipboardBridge.with(context)
             .to(io.github.erenche.syncclipboard.common.PackageNames.SYSTEM_UI)
             .key(BridgeKeys.TEST_CONNECTION)
             .payload(payload)

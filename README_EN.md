@@ -31,9 +31,9 @@ Enable this module for **`com.android.systemui`**.
 ## Choose a sync mode
 
 - **Standard** runs the sync engine and its network client in SystemUI.
-- **Root networking** uses the [KernelSU or Magisk module](root-module/README.md). Install the APK and ZIP from the same build, start the daemon, then enable Root networking in the app’s compatibility settings. With the matching v0.2.1 module, the daemon manages polling, SignalR, uploads, attachment caching and history sync. SystemUI reads and writes the clipboard, grants URI access and reports device state.
+- **Root networking** uses the [KernelSU or Magisk module](root-module/README.md). Install the APK and ZIP from the same build, start the daemon, then enable Root networking in the app’s compatibility settings. With the matching v0.3.0 module, the daemon manages polling, SignalR, uploads, attachment caching and history sync. SystemUI reads and writes the clipboard, grants URI access and reports device state.
 
-On first use the module copies existing history and available files per server. The original Room database stays in place. Switching back to standard mode does not copy new local entries back into Room. Uninstalling the Root module erases its private data. Check that uploads and deletions have finished first.
+Update the module before installing the matching APK. On first use, the module imports existing history and available files per server. After verification, the hook removes the migrated databases and caches. Standard mode uses a separate Room database and does not retrieve migrated local history automatically. Uninstalling the Root module erases its private data. Check that uploads and deletions have finished first.
 
 SyncClipboard Server supports SignalR and history sync, including updates from server v3.3.5. WebDAV and S3 use polling. For Tencent COS, enter the regional endpoint without the bucket name, specify the bucket including its APPID, and turn off **Force Path Style**. Check this switch on existing configurations before testing.
 

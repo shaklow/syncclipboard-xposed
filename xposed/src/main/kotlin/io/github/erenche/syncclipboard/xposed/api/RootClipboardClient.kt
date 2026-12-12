@@ -26,7 +26,7 @@ internal class RootClipboardClient(
 ) : SyncClipboardApi {
     private val closed = AtomicBoolean()
     @Volatile private var native = appClient
-    val archive = RootArchive(transport, server.storageKey())
+    val archive = RootArchive(transport, server.moduleKey())
     fun archiveFor(key: String) = RootArchive(transport, key)
 
     override suspend fun getClipboard(): ProfileDto? = exchange("get")?.let { profile ->
@@ -45,7 +45,7 @@ internal class RootClipboardClient(
     suspend fun enqueueContent(content: ClipboardContent, key: String) = sendContent(content, key, null)
 
     suspend fun configure(key: String, settings: RootEngineSettings): RootEngineStatus =
-        transport.configure(server, key, settings, ::isOpen).also { native = it.native }
+        transport.bridgeState(key, settings, ::isOpen).also { native = it.native }
 
     private suspend fun sendContent(content: ClipboardContent, engineKey: String?, progress: ((Long, Long) -> Unit)?) {
         if (content.type == ClipboardContentType.Text && !content.hasData) {
@@ -112,7 +112,7 @@ internal class RootClipboardClient(
             }
         }
 
-        if (native) transport.readCache(server.storageKey(), checkNotNull(profile.hash),
+        if (native) transport.readCache(server.moduleKey(), checkNotNull(profile.hash),
             destinationPath, maxSize, digest, ::isOpen, validate)?.let { return it }
         return transport.download(server, checkNotNull(profile.dataName), destinationPath, maxSize,
             digest, null, ::isOpen, validate)
@@ -184,7 +184,7 @@ internal class RootClipboardClient(
             ?.let { json.decodeFromJsonElement(HistoryStatisticsDto.serializer(), it) }
 
     override suspend fun downloadHistoryData(hash: String, destinationPath: String): String? {
-        if (native) transport.readCache(server.storageKey(), hash.substringAfter('-'), destinationPath,
+        if (native) transport.readCache(server.moduleKey(), hash.substringAfter('-'), destinationPath,
             null, null, ::isOpen)?.let { return it }
         return transport.downloadHistory(server, hash, destinationPath, ::isOpen)
     }

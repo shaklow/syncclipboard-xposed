@@ -108,7 +108,13 @@ func (d *syncDaemon) restore() {
 		key, err := appKey()
 		if err == nil {
 			r, e := loadSettings(d.configPath, key)
-			if e == nil && r.Engine != nil && r.Engine.Enabled && r.Engine.Native && !r.Engine.Policy {
+			if e == nil && r.Operation == "appBind" && r.Engine != nil && r.Engine.Native {
+				d.binding = &r
+				d.revision = r.Engine.Revision
+				d.configured = true
+				d.runBound(!r.Engine.Policy)
+				wake(d.changed)
+			} else if e == nil && r.Engine != nil && r.Engine.Enabled && r.Engine.Native && !r.Engine.Policy {
 				d.revision = r.Engine.Revision
 				d.activate(r)
 				d.configured = true
@@ -128,6 +134,12 @@ func (d *syncDaemon) configure(r request) response {
 	}
 	if r.Engine.Native && r.Engine.Revision < d.revision {
 		return response{Error: "Outdated configuration"}
+	}
+	if d.binding != nil {
+		if r.Operation != "appApply" || r.Engine.Enabled {
+			return response{Error: "App owns this binding"}
+		}
+		d.binding = nil
 	}
 	if r.Operation == "appApply" && r.Engine.Enabled && r.Engine.Policy {
 		// Device policy is decided by Android. Never resume a paused session from app launch.

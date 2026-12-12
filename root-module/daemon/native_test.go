@@ -257,3 +257,50 @@ func TestNativeReceiptAndStatus(t *testing.T) {
 		t.Fatal("new configuration replaced receipt")
 	}
 }
+
+func TestBridgeCannotOverrideApp(t *testing.T) {
+	d := fixture(t)
+	key := strings.Repeat("a", 64)
+	target := server{Type: "webdav", URL: "https://example.invalid"}
+	r := request{Operation: "appBind", Server: target, EngineKey: key, Engine: &engineSettings{Native: true, Enabled: false, Revision: 9}}
+	if d.bind(r).Event != "bound" {
+		t.Fatal("bind failed")
+	}
+	cmd := request{EngineKey: key, Engine: &engineSettings{Enabled: true, Revision: 9}, Server: server{Type: "webdav", URL: "module://" + key}}
+	if !d.resolve(&cmd) || cmd.Server != target {
+		t.Fatal("unresolved")
+	}
+	if reply := d.bridgeState(cmd); reply.Engine == nil || reply.Engine.Session != 0 {
+		t.Fatal("hook resumed a disabled session")
+	}
+	cmd.Engine.Revision--
+	if d.bridgeState(cmd).Error == "" {
+		t.Fatal("stale settings accepted")
+	}
+	cmd.Server.URL = "module://" + strings.Repeat("b", 64)
+	if d.resolve(&cmd) {
+		t.Fatal("cross account reference")
+	}
+}
+
+func TestVerifyChecksAccountAndAsset(t *testing.T) {
+	d := fixture(t)
+	key := strings.Repeat("e", 64)
+	v := item{Hash: strings.Repeat("d", 64), Kind: "File", Data: true, Status: "Synced"}
+	verify := func(owner string, expected bool) {
+		out, err := d.localAction(owner, localQuery{Action: "verify", Items: []item{v}}, nil)
+		if err != nil || string(out.Payload) != fmt.Sprint(expected) {
+			t.Fatal("handover verification failed", err)
+		}
+	}
+	verify(key, false)
+	if _, err := d.localAction(key, localQuery{Action: "import", Items: []item{v}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	verify(key, false)
+	if err := d.lib.store(key, v.Hash, strings.NewReader("data"), 4, 4, ""); err != nil {
+		t.Fatal(err)
+	}
+	verify(key, true)
+	verify(strings.Repeat("f", 64), false)
+}

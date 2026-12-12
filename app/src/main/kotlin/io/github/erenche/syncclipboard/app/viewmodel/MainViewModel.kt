@@ -284,9 +284,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 (profile.type == ClipboardContentType.Group || profile.size == null || profile.size == destFile.length())) return destFile
             if (engineReady && copyEngineDownloadedFile(profile, destFile)) return destFile
             if (config.useRootNetworkModule) {
-                io.github.erenche.syncclipboard.xposed.api.RootControl.preview(app, config, profile, destFile)?.let { return it }
-                if (config.enableBackgroundDownload && config.enableAutoSync &&
-                    (profile.size ?: 0L) <= config.autoDownloadMaxSize) return null
+                return io.github.erenche.syncclipboard.xposed.api.RootControl.preview(app, config, profile, destFile)
             }
             val api = ServerApi(server)
             val result = when (server.type) {

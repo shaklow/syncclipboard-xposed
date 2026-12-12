@@ -45,12 +45,16 @@ object RootControl {
             if (config.pollingIntervalSec > 0) config.pollingIntervalSec * 1000L else config.remotePollingInterval,
             config.enableHistorySync, true, config.enableBackgroundDownload, config.autoDownloadMaxSize,
             config.maxHistoryItems, revision, config.needsDevicePolicy())
-        connect(context).applyFromApp(server, config.serverStorageKey(), settings)
+        connect(context).applyFromApp(server, config.serverStorageKey(), settings, config.useRootNetworkModule)
         if (!config.useRootNetworkModule) {
             connection?.close()
             connection = null
             key(context).delete()
         }
+    }
+
+    suspend fun test(context: Context, server: ServerConfig) {
+        RootClipboardClient(server, connect(context), context.cacheDir, appClient = true).use { it.testConnection() }
     }
 
     suspend fun client(context: Context, config: AppConfig): SyncClipboardApi? {
