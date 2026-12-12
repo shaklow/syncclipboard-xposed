@@ -22,7 +22,7 @@ object Logger {
     fun warn(tag: String, message: String, throwable: Throwable? = null) = record(LogLevel.Warn, tag, message, throwable)
     fun error(tag: String, message: String, throwable: Throwable? = null) = record(LogLevel.Error, tag, message, throwable)
     fun root(at: Long, action: String, failure: String?) {
-        if (action !in setOf("server", "push", "signalr", "upload")) return
+        if (action !in setOf("server", "push", "signalr", "upload", "history", "download")) return
         val detail = failure?.let { SafeDiagnostics.category(it) } ?: "OK"
         record(if (failure == null) LogLevel.Info else LogLevel.Warn, "Daemon", "$action $detail", at = at, root = true)
     }

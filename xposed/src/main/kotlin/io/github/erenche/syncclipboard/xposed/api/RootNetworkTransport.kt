@@ -40,11 +40,12 @@ import kotlin.coroutines.coroutineContext
 internal class RootNetworkTransport(
     private val context: Context,
     private val scope: CoroutineScope,
+    private val appLane: Boolean = false,
     private val onChange: () -> Unit
 ) : Closeable {
-    private val metadata = Lane("network", 12_000)
-    private val files = Lane("files", 25_000)
-    private val engine = Lane("engine", 3_000)
+    private val metadata = Lane(if (appLane) "app-network" else "network", 12_000)
+    private val files = Lane(if (appLane) "app-files" else "files", 25_000)
+    private val engine = Lane(if (appLane) "app" else "engine", 3_000)
     private var closed = false
 
     suspend fun exchange(
@@ -224,8 +225,12 @@ internal class RootNetworkTransport(
     ): RootEngineStatus {
         val cached = applied?.takeIf { it.key == key && it.settings == settings && it.server == server }
         applied = null
+        val previous = io.github.erenche.syncclipboard.common.Prefs.loadLastRemoteProfile(context)
+        val seed = previous?.hash?.takeIf {
+            !previous.hasData || io.github.erenche.syncclipboard.common.Prefs.loadLastRemoteFilePath(context)?.let { path -> File(path).isFile } == true
+        }
         val request = Request("engineSync", if (settings.enabled) server.toTarget() else null,
-            engineKey = key, engine = settings, afterEvent = afterEvent)
+            engineKey = key, engine = settings, afterEvent = afterEvent, previous = seed)
         val state = engine.exchange(
             if (cached == null) request else Request("engineState", null, engineKey = key,
                 session = cached.session, afterEvent = afterEvent), isOpen
@@ -247,6 +252,27 @@ internal class RootNetworkTransport(
         }
         return state
     }
+
+    suspend fun applyFromApp(server: ServerConfig?, key: String, settings: RootEngineSettings) {
+        check(appLane)
+        engine.exchange(Request("appApply", server?.takeIf { settings.enabled }?.toTarget(),
+            engineKey = key, engine = settings), { !closed }) { it.response().checked() }
+    }
+
+    suspend fun local(key: String, payload: JsonElement, profile: ProfileDto? = null): JsonElement =
+        engine.exchange(Request("local", null, profile, engineKey = key, payload = payload), { !closed }) {
+            checkNotNull(it.response().checked().payload)
+        }
+
+    suspend fun importFile(key: String, hash: String, file: File) {
+        sendFile(Request("cacheImport", null, engineKey = key, historyId = hash,
+            size = file.length()), file, null) { !closed }
+    }
+
+    suspend fun readCache(key: String, hash: String, path: String, limit: Long?,
+                          digest: String?, isOpen: () -> Boolean, validate: (File) -> Unit = {}): String? =
+        receiveFile(Request("cacheRead", null, engineKey = key, historyId = hash, maxSize = limit),
+            path, digest, null, isOpen, validate)
 
     suspend fun enqueue(server: ServerConfig, key: String, profile: ProfileDto, isOpen: () -> Boolean) {
         engine.exchange(Request("engineQueue", server.toTarget(), profile = profile, engineKey = key), isOpen) {
@@ -318,7 +344,7 @@ internal class RootNetworkTransport(
         val historyId: String? = null, val page: Int = 0, val modifiedAfter: String? = null,
         val types: Int = 0, val payload: JsonElement? = null, val dataHash: String? = null,
         val engineKey: String? = null, val engine: RootEngineSettings? = null, val afterEvent: Long = 0,
-        val session: Long = 0
+        val session: Long = 0, val previous: String? = null
     )
 
     @Serializable
@@ -445,10 +471,15 @@ internal class RootNetworkTransport(
 }
 
 @Serializable
-internal data class RootEngineSettings(val enabled: Boolean, val upload: Boolean, val push: Boolean, val interval: Long, val history: Boolean = false)
+internal data class RootEngineSettings(val enabled: Boolean, val upload: Boolean, val push: Boolean, val interval: Long, val history: Boolean = false,
+    val native: Boolean = false, val download: Boolean = false, val limit: Long = 0,
+    val maxItems: Int = 1000, val revision: Long = 0, val policy: Boolean = false)
 
 @Serializable
 internal data class RootEngineStatus(
+    val native: Boolean = false, val ready: String? = null, val delivery: Long? = null, val downloadError: String? = null,
+    val busy: Boolean = false, val historyRun: Long = 0, val historyAt: Long = 0,
+    val fetched: Int = 0, val problem: String? = null, val deletes: Int = 0,
     val watch: Boolean = false, val session: Long = 0,
     val version: String? = null, val pending: Int? = null, val uploadedAt: Long = 0,
     val uploadedHash: String? = null, val failure: String? = null, val uploadFailure: String? = null,

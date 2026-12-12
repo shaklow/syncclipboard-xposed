@@ -43,6 +43,12 @@ func safeFailure(message string) string {
 	if message == "" {
 		return ""
 	}
+	if message == historyUnavailable || message == historyReadFailure {
+		return "NETWORK"
+	}
+	if message == context.DeadlineExceeded.Error() {
+		return "TIMEOUT"
+	}
 	if code := httpCode.FindString(message); code != "" {
 		return code
 	}
@@ -70,6 +76,10 @@ func (s *engineStatus) event(action, failure string) {
 
 func (d *syncDaemon) report(key string, s engineStatus, after int64) response {
 	s.Version = moduleVersion
+	s.Native = d.lib != nil
+	if d.lib != nil && engineKeyPattern.MatchString(key) {
+		d.lib.db.QueryRow("SELECT count(*) FROM entries WHERE owner=? AND json_extract(body,'$.isDeleted')=1 AND json_extract(body,'$.syncStatus')='NeedSync'", key).Scan(&s.Deletes)
+	}
 	s.Watch = d.changed != nil
 	for len(s.Events) > 0 && s.Events[0].ID <= after {
 		s.Events = s.Events[1:]

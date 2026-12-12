@@ -29,6 +29,11 @@ internal suspend fun downloadHistoryFile(
             !call.isActive
         }
     }
+    io.github.erenche.syncclipboard.xposed.api.RootControl.client(context, config)?.use { client ->
+        val path = client.downloadHistoryData("${item.type.name}-${item.profileHash}", destination.path)
+        if (path != null) progress?.invoke(1f)
+        return@withContext path?.let(::File)
+    }
     val reply = SyncClipboardBridge.with(context)
         .to(PackageNames.SYSTEM_UI)
         .key(BridgeKeys.GET_HISTORY_ATTACHMENT)

@@ -52,6 +52,7 @@ type profile struct {
 }
 
 type request struct {
+	Previous      string          `json:"previous,omitempty"`
 	Session       int64           `json:"session"`
 	AfterEvent    int64           `json:"afterEvent"`
 	Engine        *engineSettings `json:"engine"`
@@ -105,6 +106,18 @@ func main() {
 		state = "/data/adb/.syncclipboard_root_network"
 	}
 	engine := &syncDaemon{client: client, changed: make(chan struct{}, 1), queue: filepath.Join(state, "queue")}
+	lib, err := openLibrary(filepath.Join(state, "engine"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Could not open private history database")
+		os.Exit(1)
+	}
+	engine.lib = lib
+	engine.configPath = filepath.Join(lib.dir, "settings.bin")
+	go engine.restore()
+	go runEndpoint("syncclipboard-root-app-v1", func(conn net.Conn) { serveWithEngine(conn, client, engine) })
+	go runEndpoint("syncclipboard-root-app-files-v1", func(conn net.Conn) { serveFilesWithEngine(conn, client, engine) })
+	go runEndpoint("syncclipboard-root-app-network-v1", func(conn net.Conn) { serve(conn, client) })
+	go engine.expire()
 	go runEndpoint("syncclipboard-root-events-v1", engine.serveChanges)
 	go runEndpoint(fileRendezvous, func(conn net.Conn) { serveFilesWithEngine(conn, client, engine) })
 	go runEndpoint("syncclipboard-root-engine-v1", func(conn net.Conn) { serveWithEngine(conn, client, engine) })
@@ -155,7 +168,11 @@ func clipboardURLPort(u *url.URL) string {
 }
 
 func connectSystemUI(markerName string) (*net.UnixConn, error) {
-	info, err := os.Stat(systemUIData)
+	directory := systemUIData
+	if strings.HasPrefix(markerName, "syncclipboard-root-app-") {
+		directory = appData
+	}
+	info, err := os.Stat(directory)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +180,7 @@ func connectSystemUI(markerName string) (*net.UnixConn, error) {
 	if owner == 0 {
 		return nil, errors.New("SystemUI data directory has no app owner")
 	}
-	marker, err := os.OpenFile(systemUIData+"/no_backup/"+markerName, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	marker, err := os.OpenFile(directory+"/no_backup/"+markerName, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +242,10 @@ func serveWithEngine(conn net.Conn, client *http.Client, engine *syncDaemon) {
 		}
 		var reply response
 		switch {
+		case engine != nil && req.Operation == "appApply":
+			reply = engine.configure(req)
+		case engine != nil && req.Operation == "local":
+			reply = engine.local(req)
 		case engine != nil && req.Operation == "engineState":
 			reply = engine.readState(req)
 		case engine != nil && req.Operation == "engineSync":

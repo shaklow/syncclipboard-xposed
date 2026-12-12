@@ -3,6 +3,7 @@
 module_dir=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 . "$module_dir/module-lib.sh" || exit 1
 
+umask 077
 helper=$(module_helper_path) || exit 1
 [ -x "$helper" ] || exit 1
 if command -v flock >/dev/null 2>&1; then

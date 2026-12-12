@@ -7,6 +7,7 @@ import io.github.erenche.syncclipboard.common.model.HistoryRecordUpdateDto
 import io.github.erenche.syncclipboard.common.model.HistoryStatisticsDto
 import io.github.erenche.syncclipboard.common.model.ProfileDto
 import io.github.erenche.syncclipboard.common.model.ServerConfig
+import io.github.erenche.syncclipboard.common.model.storageKey
 import io.github.erenche.syncclipboard.common.util.ClipboardGroup
 import io.github.erenche.syncclipboard.common.util.HashUtils
 import kotlinx.serialization.builtins.ListSerializer
@@ -20,9 +21,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class RootClipboardClient(
     private val server: ServerConfig,
     private val transport: RootNetworkTransport,
-    private val stagingDirectory: File
+    private val stagingDirectory: File,
+    private val appClient: Boolean = false
 ) : SyncClipboardApi {
     private val closed = AtomicBoolean()
+    @Volatile private var native = appClient
+    val archive = RootArchive(transport, server.storageKey())
+    fun archiveFor(key: String) = RootArchive(transport, key)
 
     override suspend fun getClipboard(): ProfileDto? = exchange("get")?.let { profile ->
         if (!profile.hasData && profile.hash.isNullOrBlank()) profile.copy(hash = HashUtils.sha256(profile.text)) else profile
@@ -33,12 +38,14 @@ internal class RootClipboardClient(
     }
 
     override suspend fun putContent(content: ClipboardContent, onProgress: ((Long, Long) -> Unit)?) =
-        sendContent(content, null, onProgress)
+        sendContent(content, null, onProgress).also {
+            if (appClient) runCatching { archive.record(content, true) }
+        }
 
     suspend fun enqueueContent(content: ClipboardContent, key: String) = sendContent(content, key, null)
 
     suspend fun configure(key: String, settings: RootEngineSettings): RootEngineStatus =
-        transport.configure(server, key, settings, ::isOpen)
+        transport.configure(server, key, settings, ::isOpen).also { native = it.native }
 
     private suspend fun sendContent(content: ClipboardContent, engineKey: String?, progress: ((Long, Long) -> Unit)?) {
         if (content.type == ClipboardContentType.Text && !content.hasData) {
@@ -92,11 +99,9 @@ internal class RootClipboardClient(
     override suspend fun downloadFile(fileName: String, destinationPath: String, onProgress: ((Float) -> Unit)?): String =
         transport.download(server, fileName, destinationPath, null, null, onProgress, ::isOpen)
 
-    suspend fun downloadClipboardFile(profile: ProfileDto, destinationPath: String, maxSize: Long): String =
-        transport.download(
-            server, checkNotNull(profile.dataName), destinationPath, maxSize,
-            profile.transferDataHash ?: profile.hash?.takeIf { profile.type == ClipboardContentType.Text }, null, ::isOpen
-        ) { file ->
+    suspend fun downloadClipboardFile(profile: ProfileDto, destinationPath: String, maxSize: Long): String {
+        val digest = profile.transferDataHash ?: profile.hash?.takeIf { profile.type == ClipboardContentType.Text }
+        val validate: (File) -> Unit = { file ->
             val hash = checkNotNull(profile.hash)
             when (profile.type) {
                 ClipboardContentType.Group -> ClipboardGroup.verify(file, hash, maxSize)
@@ -106,6 +111,12 @@ internal class RootClipboardClient(
                 ClipboardContentType.Text -> Unit
             }
         }
+
+        if (native) transport.readCache(server.storageKey(), checkNotNull(profile.hash),
+            destinationPath, maxSize, digest, ::isOpen, validate)?.let { return it }
+        return transport.download(server, checkNotNull(profile.dataName), destinationPath, maxSize,
+            digest, null, ::isOpen, validate)
+    }
 
     override suspend fun putFile(fileName: String, filePath: String, onProgress: ((Long, Long) -> Unit)?) {
         transport.upload(server, fileName, readableFile(filePath), null, onProgress, isOpen = ::isOpen)
@@ -172,8 +183,11 @@ internal class RootClipboardClient(
         transport.history(server, "historyStatistics", isOpen = ::isOpen)
             ?.let { json.decodeFromJsonElement(HistoryStatisticsDto.serializer(), it) }
 
-    override suspend fun downloadHistoryData(hash: String, destinationPath: String): String? =
-        transport.downloadHistory(server, hash, destinationPath, ::isOpen)
+    override suspend fun downloadHistoryData(hash: String, destinationPath: String): String? {
+        if (native) transport.readCache(server.storageKey(), hash.substringAfter('-'), destinationPath,
+            null, null, ::isOpen)?.let { return it }
+        return transport.downloadHistory(server, hash, destinationPath, ::isOpen)
+    }
 
     override suspend fun getServerTime(): Long? =
         transport.history(server, "historyTime", isOpen = ::isOpen)?.jsonPrimitive?.contentOrNull

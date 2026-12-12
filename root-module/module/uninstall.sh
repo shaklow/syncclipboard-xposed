@@ -12,5 +12,5 @@ fi
 touch "$module_active_dir/disable" || exit 1
 module_stop_service || exit 1
 rm -f "$module_state_dir/service.lock" "$module_state_dir/update.lock"
-rm -rf -- "$module_state_dir/queue"
+rm -rf -- "$module_state_dir/queue" "$module_state_dir/engine"
 rmdir "$module_state_dir" 2>/dev/null || true

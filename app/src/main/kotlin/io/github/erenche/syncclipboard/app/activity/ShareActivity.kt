@@ -201,7 +201,8 @@ class ShareActivity : BaseActivity() {
             // 服务器配置（与引擎一致：以 app 侧 prefs 为准）
             val config = Prefs.loadConfig(this@ShareActivity)
             val server = config.servers.getOrNull(config.activeServerIndex)
-            val api = server?.let { runCatching { ClientFactory.createClient(it) }.getOrNull() }
+            val api = io.github.erenche.syncclipboard.xposed.api.RootControl.client(this@ShareActivity, config)
+                ?: server?.let { runCatching { ClientFactory.createClient(it) }.getOrNull() }
             if (api == null) {
                 Toast.makeText(this@ShareActivity, R.string.share_no_server, Toast.LENGTH_SHORT).show()
                 finishAfterDelay(1200)

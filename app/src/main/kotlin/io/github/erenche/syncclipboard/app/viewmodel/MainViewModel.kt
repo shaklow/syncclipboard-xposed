@@ -171,9 +171,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.getOrNull()
             if (request != statusRequest) return@launch
             legacyEngine.value = bundle?.containsKey("running") == true && !bundle.containsKey("overview")
-            overview.value = bundle?.getString("overview")?.let {
+            val result = bundle?.getString("overview")?.let {
                 runCatching { Json.decodeFromString(SyncOverview.serializer(), it) }.getOrNull()
-            }
+            } ?: runCatching { io.github.erenche.syncclipboard.xposed.api.RootControl.overview(app) }.getOrNull()
+            if (request != statusRequest) return@launch
+            overview.value = result
             statusChecked.value = true
         }
     }
@@ -281,9 +283,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (profile.hash != null && destFile.isFile && destFile.length() > 0 &&
                 (profile.type == ClipboardContentType.Group || profile.size == null || profile.size == destFile.length())) return destFile
             if (engineReady && copyEngineDownloadedFile(profile, destFile)) return destFile
-            // The engine sends a second notification once the verified attachment is available.
-            if (config.useRootNetworkModule && config.enableBackgroundDownload && config.enableAutoSync &&
-                (profile.size ?: 0L) <= config.autoDownloadMaxSize) return null
+            if (config.useRootNetworkModule) {
+                io.github.erenche.syncclipboard.xposed.api.RootControl.preview(app, config, profile, destFile)?.let { return it }
+                if (config.enableBackgroundDownload && config.enableAutoSync &&
+                    (profile.size ?: 0L) <= config.autoDownloadMaxSize) return null
+            }
             val api = ServerApi(server)
             val result = when (server.type) {
                 ServerType.s3 -> api.downloadFileS3(profile.dataName!!, destFile)

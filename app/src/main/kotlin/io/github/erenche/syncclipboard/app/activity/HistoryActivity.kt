@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.erenche.syncclipboard.xposed.api.RootControl
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -207,7 +208,7 @@ fun HistoryScreen(
                 if (searchQuery.isNotBlank()) putString("searchText", searchQuery)
                 putString("typeFilter", typeFilter)
             }
-            val bundle = SyncClipboardBridge.with(context)
+            val bundle = RootControl.history(context, payload) ?: SyncClipboardBridge.with(context)
                 .to("com.android.systemui")
                 .key(BridgeKeys.GET_HISTORY_PAGED)
                 .payload(payload)
@@ -269,8 +270,18 @@ fun HistoryScreen(
     }
 
     /** 删除单条记录（同步到 SystemUI + 本地列表移除）。 */
+    suspend fun editInModule(action: String, id: String): Boolean =
+        try { RootControl.edit(context, action, id) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) {
+            // The module may already have applied the edit. Read it back instead of toggling twice.
+            loadHistoryPage()
+            true
+        }
+
     fun deleteItem(id: String) {
         scope.launch {
+            if (editInModule("delete", id)) return@launch
             val payload = Bundle().apply { putString("id", id) }
             SyncClipboardBridge.with(context)
                 .to("com.android.systemui")
@@ -285,6 +296,7 @@ fun HistoryScreen(
     /** 切换收藏状态（同步到 SystemUI 触发即时 PATCH + 本地列表乐观更新）。 */
     fun toggleStarItem(id: String) {
         scope.launch {
+            if (editInModule("toggleStar", id)) return@launch
             val payload = Bundle().apply {
                 putString("id", id)
                 putString("action", "toggleStar")
@@ -305,6 +317,7 @@ fun HistoryScreen(
         if (ids.isEmpty()) return
         scope.launch {
             ids.forEach { id ->
+                if (editInModule("delete", id)) return@forEach
                 val payload = Bundle().apply { putString("id", id) }
                 SyncClipboardBridge.with(context)
                     .to("com.android.systemui")

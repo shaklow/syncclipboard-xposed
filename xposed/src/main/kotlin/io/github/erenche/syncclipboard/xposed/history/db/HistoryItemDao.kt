@@ -16,6 +16,9 @@ import kotlinx.coroutines.flow.Flow
  */
 @Dao
 interface HistoryItemDao {
+    @Query("SELECT * FROM history_items ORDER BY id LIMIT 20 OFFSET :offset")
+    fun migrationBatch(offset: Int): List<HistoryItemEntity>
+
 
     // ─── 观察响应式 ──────────────────────────────────────────────
 

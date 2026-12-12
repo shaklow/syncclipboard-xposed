@@ -25,7 +25,7 @@ func serveFilesWithEngine(conn net.Conn, client *http.Client, engine *syncDaemon
 		if err != nil {
 			return
 		}
-		if req.Operation != "historyDownloadFile" && !validFileName(req.FileName) {
+		if req.Operation != "cacheImport" && req.Operation != "cacheRead" && req.Operation != "historyDownloadFile" && !validFileName(req.FileName) {
 			if writeResponse(conn, response{Error: "Invalid clipboard filename"}) != nil {
 				return
 			}
@@ -33,6 +33,8 @@ func serveFilesWithEngine(conn net.Conn, client *http.Client, engine *syncDaemon
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), fileTimeout)
 		switch req.Operation {
+		case "cacheImport", "cacheRead":
+			err = engine.cacheFile(conn, req)
 		case "downloadFile", "historyDownloadFile":
 			err = downloadFile(ctx, conn, client, req)
 		case "uploadFile":

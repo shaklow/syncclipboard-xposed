@@ -1,6 +1,6 @@
 id=syncclipboard_root_network
 name=SyncClipboard Root Network
-version=v0.1.12
-versionCode=13
+version=v0.2.1
+versionCode=15
 author=Erenche (shaklow)
 description=Background sync engine for SyncClipboard Xposed. Supports SignalR, history, long text, images and file groups.

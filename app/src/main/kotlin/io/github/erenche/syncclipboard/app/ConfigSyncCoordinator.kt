@@ -71,10 +71,19 @@ object ConfigSyncCoordinator {
                         putString("config", Json.encodeToString(AppConfig.serializer(), config))
                         putLong("revision", revision)
                     }
+                    // The hook still needs clipboard and device-policy settings. A missing
+                    // SystemUI receiver must not prevent a direct stop or a server switch.
+                    val direct = scope.launch(Dispatchers.IO) {
+                        try {
+                            io.github.erenche.syncclipboard.xposed.api.RootControl.apply(app, config, revision)
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { Logger.debug("Root", "Direct control unavailable, using bridge") }
+                    }
                     val reply = runCatching {
                         SyncClipboardBridge.with(app).to(PackageNames.SYSTEM_UI)
                             .key(BridgeKeys.APPLY_CONFIG).payload(payload).await(4000)
                     }.getOrElse { if (it is CancellationException) throw it else Bundle.EMPTY }
+                    direct.join()
                     if (Prefs.configRevision(app) != revision) continue
                     val applied = ConfigRevisionPolicy.acknowledged(revision,
                         reply.getLong("revision", 0), reply.getBoolean("applied"))
@@ -95,6 +104,7 @@ object ConfigSyncCoordinator {
                                 result.getBoolean("handler"), result.getBoolean("verified"),
                                 result.getBoolean("readbackFailed"), result.getBoolean("storageFailed")))
                     }
+                    direct.join()
                     if (Prefs.configRevision(app) != revision) continue
                     mutableState.value = mutableState.value.copy(network = network)
                     val failureMessage = when {

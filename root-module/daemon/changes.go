@@ -35,7 +35,7 @@ func (d *syncDaemon) serveChanges(conn net.Conn) {
 }
 
 // A session is a freshness marker, not an authentication token. A restarted
-// daemon has no configuration and must request a new one from Android.
+// daemon issues a new session even if it restores the same configuration.
 func (d *syncDaemon) readState(req request) response {
 	d.mu.Lock()
 	current := d.active

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,12 @@ const maxQueuedItems = 20
 var engineKeyPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type engineSettings struct {
+	Revision int64 `json:"revision"`
+	Policy   bool  `json:"policy"`
+	Native   bool  `json:"native"`
+	Download bool  `json:"download"`
+	Limit    int64 `json:"limit"`
+	MaxItems int   `json:"maxItems"`
 	History  bool  `json:"history"`
 	Enabled  bool  `json:"enabled"`
 	Upload   bool  `json:"upload"`
@@ -31,6 +38,16 @@ type engineSettings struct {
 }
 
 type engineStatus struct {
+	Delivery       int64         `json:"delivery"`
+	Native         bool          `json:"native"`
+	Ready          string        `json:"ready,omitempty"`
+	DownloadError  string        `json:"downloadError,omitempty"`
+	Busy           bool          `json:"busy"`
+	HistoryRun     int64         `json:"historyRun"`
+	HistoryAt      int64         `json:"historyAt"`
+	Fetched        int           `json:"fetched"`
+	Problem        string        `json:"problem,omitempty"`
+	Deletes        int           `json:"deletes"`
 	Session        int64         `json:"session,omitempty"`
 	Watch          bool          `json:"watch,omitempty"`
 	Version        string        `json:"version"`
@@ -47,27 +64,33 @@ type engineStatus struct {
 }
 
 type syncDaemon struct {
-	changed   chan struct{}
-	client    *http.Client
-	queue     string // Private root storage. The queue contains content and server keys, never credentials.
-	mu        sync.Mutex
-	active    *activeSync
-	spool     sync.Mutex
-	publisher sync.Mutex
+	configPath string
+	configMu   sync.Mutex
+	configured bool
+	revision   int64
+	lib        *library
+	changed    chan struct{}
+	client     *http.Client
+	queue      string // Private root storage. The queue contains content and server keys, never credentials.
+	mu         sync.Mutex
+	active     *activeSync
+	spool      sync.Mutex
+	publisher  sync.Mutex
 }
 
 type activeSync struct {
-	key       string
-	target    server
-	settings  engineSettings
-	cancel    context.CancelFunc
-	fetch     chan struct{}
-	upload    chan struct{}
-	status    engineStatus
-	published uint64
+	receive, reconcile chan struct{}
+	key                string
+	target             server
+	settings           engineSettings
+	cancel             context.CancelFunc
+	fetch              chan struct{}
+	upload             chan struct{}
+	status             engineStatus
+	published          uint64
 }
 
-func (d *syncDaemon) configure(req request) response {
+func (d *syncDaemon) activate(req request) response {
 	if req.Engine == nil || (req.Engine.Enabled && !engineKeyPattern.MatchString(req.EngineKey)) {
 		return response{Error: "Invalid Root sync configuration"}
 	}
@@ -91,6 +114,14 @@ func (d *syncDaemon) configure(req request) response {
 		fetch: make(chan struct{}, 1), upload: make(chan struct{}, 1),
 	}
 	state.status.Session = time.Now().UnixNano()
+	if state.settings.Native && d.lib != nil {
+		state.receive = make(chan struct{}, 1)
+		go d.receive(ctx, state)
+		if state.target.Type == "syncclipboard" {
+			state.reconcile = make(chan struct{}, 1)
+			go d.reconcile(ctx, state)
+		}
+	}
 	initial := state.status
 	d.active = state
 	if state.settings.History && state.target.Type == "syncclipboard" {
@@ -119,6 +150,25 @@ func (d *syncDaemon) update(state *activeSync, update func(*engineStatus)) {
 	if d.active == state {
 		before := state.status
 		update(&state.status)
+		if state.receive != nil {
+			if p := state.status.Profile; isText(p) && (p.Hash == nil || *p.Hash == "") {
+				normalized := *p
+				hash := fmt.Sprintf("%x", sha256.Sum256([]byte(*p.Text)))
+				normalized.Hash = &hash
+				state.status.Profile = &normalized
+			}
+			if !reflect.DeepEqual(before.Profile, state.status.Profile) {
+				state.status.Ready = ""
+				state.status.Delivery = 0
+				state.status.DownloadError = ""
+			}
+			if state.status.Connected && state.status.Profile != nil && state.status.Ready == "" && (!before.Connected || !reflect.DeepEqual(before.Profile, state.status.Profile)) {
+				wake(state.receive)
+			}
+			if (!before.Connected && state.status.Connected) || before.HistoryChanged != state.status.HistoryChanged {
+				wake(state.reconcile)
+			}
+		}
 		if d.changed != nil && !reflect.DeepEqual(before, state.status) {
 			wake(d.changed)
 		}
@@ -282,8 +332,28 @@ func (d *syncDaemon) enqueue(req request, file io.Reader) error {
 	if err := os.WriteFile(filepath.Join(stage, "profile"), metadata, 0600); err != nil {
 		return errors.New("Could not stage the clipboard profile")
 	}
+	if d.lib != nil && req.Profile.Hash != nil && sha256Hex.MatchString(*req.Profile.Hash) {
+		if file != nil {
+			src, err := os.Open(filepath.Join(stage, "data"))
+			if err != nil {
+				return err
+			}
+			err = d.lib.store(req.EngineKey, *req.Profile.Hash, src, maxQueuedBytes, *req.Size, req.Profile.TransferDataHash)
+			src.Close()
+			if err != nil {
+				return err
+			}
+		}
+		if d.queueContains(req.EngineKey, *req.Profile.Hash, true) {
+			return nil
+		}
+	}
 	if err := os.Rename(stage, filepath.Join(dir, name)); err != nil {
 		return errors.New("Could not commit the clipboard upload")
+	}
+	if d.lib != nil && req.Profile.Hash != nil && sha256Hex.MatchString(*req.Profile.Hash) {
+		d.lib.capture(req.EngineKey, req.Profile, true)
+		d.lib.db.Exec("DELETE FROM metadata WHERE owner=? AND k=?", req.EngineKey, "legacy:"+strings.ToLower(*req.Profile.Hash))
 	}
 	d.mu.Lock()
 	if d.active != nil && d.active.key == req.EngineKey {
@@ -348,11 +418,11 @@ func (d *syncDaemon) flushNext(ctx context.Context, state *activeSync) error {
 	if err != nil {
 		return err
 	}
-	for _, item := range items {
-		if !item.IsDir() || strings.HasPrefix(item.Name(), ".") {
+	for _, entry := range items {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		path := filepath.Join(dir, item.Name())
+		path := filepath.Join(dir, entry.Name())
 		data, err := os.ReadFile(filepath.Join(path, "profile"))
 		var p profile
 		if err != nil || json.Unmarshal(data, &p) != nil || (!isText(&p) && !isAttachment(&p)) {
@@ -360,6 +430,15 @@ func (d *syncDaemon) flushNext(ctx context.Context, state *activeSync) error {
 		}
 		if err := d.publish(ctx, state, &p, path); err != nil {
 			return err
+		}
+		if d.lib != nil && p.Hash != nil {
+			d.lib.change(state.key, *p.Hash, func(x *item) bool {
+				if x.Status != "LocalOnly" {
+					return false
+				}
+				x.Status = "Synced"
+				return true
+			})
 		}
 		err = os.RemoveAll(path)
 		wake(d.changed)
@@ -371,6 +450,14 @@ func (d *syncDaemon) flushNext(ctx context.Context, state *activeSync) error {
 func (d *syncDaemon) publish(ctx context.Context, state *activeSync, p *profile, dir string) error {
 	remote := d.snapshot(state).Profile
 	if remote != nil && p.Hash != nil && remote.Hash != nil && p.Type == remote.Type && strings.EqualFold(*p.Hash, *remote.Hash) {
+		if d.lib != nil {
+			d.lib.set(state.key, "applied", *p.Hash)
+			d.update(state, func(st *engineStatus) {
+				if strings.EqualFold(st.Ready, *p.Hash) {
+					st.Delivery = 0
+				}
+			})
+		}
 		return nil
 	}
 	call, cancel := context.WithTimeout(ctx, fileTimeout)
@@ -407,7 +494,11 @@ func (d *syncDaemon) publish(ctx context.Context, state *activeSync, p *profile,
 	if reply.Error != "" {
 		return errors.New(reply.Error)
 	}
+	if d.lib != nil && p.Hash != nil {
+		d.lib.set(state.key, "applied", *p.Hash)
+	}
 	d.update(state, func(status *engineStatus) {
+		status.Delivery = 0
 		state.published++
 		status.Profile, status.Connected = p, true
 		status.UploadedAt = time.Now().UnixMilli()
