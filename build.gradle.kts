@@ -10,8 +10,8 @@ plugins {
 }
 
 extra["appPackageName"] = "io.github.erenche.syncclipboard"
-extra["appVersionCode"] = 58
-extra["appVersionName"] = "1.2.3"
+extra["appVersionCode"] = 59
+extra["appVersionName"] = "1.3.0"
 extra["compileSdkVersion"] = 37
 extra["targetSdkVersion"] = 37
 extra["minSdkVersion"] = 29
