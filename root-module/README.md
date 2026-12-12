@@ -2,11 +2,11 @@
 
 维护者为 Erenche（shaklow）。版本和版本号记录在 `module.prop` 中。 [项目源码](https://github.com/shaklow/syncclipboard-xposed) · [更新记录](CHANGELOG.md)
 
-可选的 KernelSU / Magisk 模块。SystemUI 继续负责剪贴板读写、本地历史和同步时机。Root 模块从开机开始运行联网助手，即使配套 App 退出，SystemUI 也能通过本地 Unix socket 发起同步。
+可选的 KernelSU / Magisk 模块。Root 守护进程负责轮询、SignalR、剪贴板上传队列和网络重试。SystemUI 负责 Android 剪贴板、设备状态和本地历史数据库，向守护进程应用 App 设置并接收远端剪贴板状态。只要守护进程已经收到启用配置，SystemUI 重载期间可以继续轮询并处理已接收的上传队列。守护进程重启后，SystemUI 会重新下发配置。
 
-当前版本支持 Android 10+ 的 arm64 和 x86_64 设备。SyncClipboard Server、WebDAV 和 S3 均可自动同步文本、图片和单文件。SyncClipboard Server 支持 SignalR 实时推送，断线时回退到轮询，重连后补拉。WebDAV 和 S3 使用轮询。
+支持 Android 10+ 的 arm64 和 x86_64 设备。SyncClipboard Server、WebDAV 和 S3 均支持文本、图片、单文件和文件组，长文本可用附件传输。SyncClipboard Server 支持 SignalR 推送和远端历史同步，包括收藏、置顶、删除和历史附件下载。WebDAV 和 S3 使用轮询。
 
-图片和文件下载后进入本地历史，可按 App 设置自动保存到相册或下载目录。自动传输遵循自动同步、后台上传和后台下载开关，以及自动下载大小上限。App 内的预览和手动分享可继续使用 App 自己的网络连接。远端历史 API 和 Group 文件组留待后续版本。
+收到的附件进入本地历史。可粘贴图片或文件的 App 会收到可读取的内容 URI。平面文件组可作为多条剪贴板内容，含目录的文件组可粘贴为 ZIP。长文本会优先写入系统剪贴板，超过应用内粘贴大小限制时可粘贴为文本文件。自动传输受 App 的同步开关和下载大小上限控制。App 内的手动分享与部分预览仍可使用 App 自己的网络连接。
 
 ## 构建
 
@@ -24,6 +24,8 @@ bash root-module/build.sh
 2. 在 KernelSU 或 Magisk 中从存储安装模块 ZIP。按下文的方式启动联网助手，或重启设备。
 3. 在 App 的「设置 → 兼容性设置」中开启「使用 Root 联网模块」。配置 SyncClipboard Server、WebDAV 或 S3，「测试连接」应显示 Root 联网模块的结果。
 4. 开启自动同步和后台上传、下载。通过系统设置强行停止配套 App，再分别测试手机复制到远端、远端复制到手机。重启 SystemUI 或联网助手后重复测试恢复情况。
+
+S3 自定义域名请填写区域端点（不含桶名）。腾讯云 COS 请关闭「路径风格寻址」，桶名需包含 APPID。旧配置未记录开关时沿用原来的寻址方式，编辑时可手动关闭。请同时更新 App 和 Root 模块至支持 #28 的版本。
 
 模块在每次开机时启动联网助手，助手退出后由启动脚本重启。SystemUI 在自己的设备加密数据目录里只保存临时 socket 地址。两端校验连接对方的 UID，凭据和内容通过连接传递。请在目标设备保持 SELinux Enforcing 的情况下验证本地 socket 连通性。
 

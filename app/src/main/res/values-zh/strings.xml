@@ -66,6 +66,7 @@
     <string name="server_bucket">存储桶名称</string>
     <string name="server_prefix">对象前缀</string>
     <string name="server_path_style">路径风格寻址</string>
+    <string name="server_path_style_hint">腾讯云 COS 请填写不含桶名的区域端点并关闭此项。仅在服务要求将桶名放入路径时开启。</string>
     <string name="server_add">添加服务器</string>
     <string name="server_edit">编辑服务器</string>
     <string name="server_delete">删除服务器</string>

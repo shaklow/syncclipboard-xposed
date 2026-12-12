@@ -81,24 +81,18 @@ class SyncClipboardHttpClient(
     }
 
     override suspend fun getClipboard(): ProfileDto? {
-        return try {
-            val response = client.get("$baseUrl$CLIPBOARD_ENDPOINT") {
-                if (username != null && password != null) {
-                    header(HttpHeaders.Authorization, buildAuthHeader())
-                }
+        val response = client.get("$baseUrl$CLIPBOARD_ENDPOINT") {
+            if (username != null && password != null) {
+                header(HttpHeaders.Authorization, buildAuthHeader())
             }
-            Logger.debug(TAG, "GET $CLIPBOARD_ENDPOINT -> status=${response.status.value}")
-            if (response.status.value !in 200..299) {
-                // 错误响应也可能包含远端剪贴板内容，消费但不写入日志。
-                runCatching { response.bodyAsText() }
-                Logger.warn(TAG, "Server returned ${response.status.value}")
-                return null
-            }
-            response.body<ProfileDto>()
-        } catch (e: Exception) {
-            Logger.error(TAG, "Failed to get clipboard: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
-            null
         }
+        Logger.debug(TAG, "GET $CLIPBOARD_ENDPOINT -> status=${response.status.value}")
+        if (response.status.value !in 200..299) {
+            // 错误响应也可能包含远端剪贴板内容，消费但不写入日志。
+            runCatching { response.bodyAsText() }
+            throw java.io.IOException("HTTP ${response.status.value}")
+        }
+        return response.body<ProfileDto>()
     }
 
     override suspend fun putClipboard(profile: ProfileDto) {
@@ -352,50 +346,33 @@ class SyncClipboardHttpClient(
                 Logger.info(TAG, "updateHistoryRecord: record not found on server (404): $hash")
                 return null
             }
-            if (response.status.value == 409) {
-                // 冲突：服务器返回当前版本（仅更新字段，无 hash/type）
-                Logger.info(TAG, "updateHistoryRecord: conflict (409) for $hash")
-                val body = response.bodyAsText()
-                return try {
-                    json.decodeFromString(HistoryRecordDto.serializer(), body)
-                } catch (_: Exception) {
-                    // 服务器 409 返回的是 HistoryRecordUpdateDto（无 hash/type），
-                    // 用请求参数补全构造完整 DTO
-                    val update2 = json.decodeFromString(HistoryRecordUpdateDto.serializer(), body)
-                    HistoryRecordDto(
-                        hash = hash,
-                        text = "",
-                        type = type,
-                        version = update2.version ?: update.version,
-                        isDeleted = update2.isDelete,
-                        starred = update2.starred,
-                        pinned = update2.pinned,
-                        lastModified = update2.lastModified
-                    )
-                }
-            }
-            if (response.status.value !in 200..299) {
-                Logger.warn(TAG, "updateHistoryRecord: server returned ${response.status.value}")
+            val conflict = response.status.value == 409
+            if (!conflict && response.status.value !in 200..299) {
                 throw IllegalStateException("History PATCH failed: HTTP ${response.status.value}")
             }
-            // 服务器可能返回 200/204 无响应体（成功但无内容）
+            // Official 3.3.5 returns the same compact update object for 200 and 409.
+            // A blank success acknowledges our request. A blank conflict does not.
             val body = response.bodyAsText()
-            if (body.isBlank()) {
-                Logger.debug(TAG, "updateHistoryRecord: success (empty body) for $hash")
-                // 成功 PATCH 返回空 200；服务端使用请求中的 version，不会自动递增。
-                // 返回请求版本即可，避免本地版本号比服务端多 1。
-                return HistoryRecordDto(
-                    hash = hash,
-                    text = "",
-                    type = type,
-                    version = update.version,
-                    isDeleted = update.isDelete,
-                    starred = update.starred,
-                    pinned = update.pinned,
-                    lastModified = update.lastModified
-                )
+            val fields = if (body.isBlank()) {
+                check(!conflict) { "Empty history conflict response" }
+                update
+            } else {
+                val payload = json.parseToJsonElement(body)
+                val record = payload as? kotlinx.serialization.json.JsonObject
+                    ?: throw IllegalStateException("Invalid history PATCH response")
+                if ("hash" in record || "type" in record) {
+                    return json.decodeFromJsonElement(HistoryRecordDto.serializer(), record)
+                }
+                val compact = json.decodeFromJsonElement(HistoryRecordUpdateDto.serializer(), record)
+                check(compact != HistoryRecordUpdateDto()) { "Empty history PATCH response" }
+                compact
             }
-            json.decodeFromString(HistoryRecordDto.serializer(), body)
+            HistoryRecordDto(
+                hash = hash, type = type,
+                version = fields.version ?: update.version,
+                isDeleted = fields.isDelete, starred = fields.starred, pinned = fields.pinned,
+                lastModified = fields.lastModified, lastAccessed = fields.lastAccessed
+            )
         } catch (e: Exception) {
             Logger.warn(TAG, "Failed to update history record: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
             // null 只表示明确的 404；网络异常与 5xx 必须向上传递，

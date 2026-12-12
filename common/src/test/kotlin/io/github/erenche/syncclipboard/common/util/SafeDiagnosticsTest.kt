@@ -19,4 +19,15 @@ class SafeDiagnosticsTest {
     @Test fun toleratesMissingMessage() {
         assertEquals("RuntimeException", SafeDiagnostics.failure(RuntimeException()))
     }
+    @Test fun filtersBeforeExport() {
+        listOf("Bearer sensitive", "clipboard: sensitive", "https://user:sensitive@host/",
+            """{"password":"sensitive"}""", "ok\nsensitive", "content://sensitive").forEach {
+            assertFalse(SafeDiagnostics.redact(it).contains("sensitive"))
+        }
+    }
+    @Test fun classifies() {
+        assertEquals("DNS", SafeDiagnostics.category(RuntimeException(java.net.UnknownHostException())))
+        assertEquals("TLS", SafeDiagnostics.category(javax.net.ssl.SSLException("failed")))
+        assertEquals("HTTP 403", SafeDiagnostics.category("HTTP 403: private"))
+    }
 }

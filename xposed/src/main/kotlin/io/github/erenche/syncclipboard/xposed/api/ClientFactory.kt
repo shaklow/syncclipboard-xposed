@@ -40,10 +40,10 @@ object ClientFactory {
                 require(!config.password.isNullOrBlank()) { "Secret Access Key is required for S3" }
                 S3Client(
                     serviceUrl = config.url.ifBlank { null },
-                    region = config.region ?: "us-east-1",
+                    region = config.region?.trim().orEmpty().ifEmpty { "us-east-1" },
                     bucketName = config.bucketName!!,
                     objectPrefix = config.objectPrefix,
-                    forcePathStyle = config.forcePathStyle,
+                    forcePathStyle = config.usePathStyle,
                     accessKeyId = config.username!!,
                     secretAccessKey = config.password!!
                 )

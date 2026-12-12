@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -32,8 +33,8 @@ func newS3Request(ctx context.Context, target server, method, key string, body i
 		return nil, errors.New("Invalid S3 region")
 	}
 	endpoint := strings.TrimSpace(target.URL)
-	customEndpoint := endpoint != ""
-	if !customEndpoint {
+
+	if endpoint == "" {
 		domain := "amazonaws.com"
 		if strings.HasPrefix(region, "cn-") {
 			domain += ".cn"
@@ -51,7 +52,7 @@ func newS3Request(ctx context.Context, target server, method, key string, body i
 		objectKey = prefix + "/" + key
 	}
 	path := strings.TrimRight(base.Path, "/")
-	if customEndpoint || target.PathStyle || (base.Scheme == "https" && strings.Contains(target.Bucket, ".")) {
+	if target.PathStyle || net.ParseIP(base.Hostname()) != nil || (base.Scheme == "https" && strings.Contains(target.Bucket, ".")) {
 		path += "/" + target.Bucket
 	} else {
 		base.Host = target.Bucket + "." + base.Host

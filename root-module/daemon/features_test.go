@@ -23,107 +23,136 @@ import (
 
 func TestAttachmentRoundTrip(t *testing.T) {
 	for _, kind := range []string{"syncclipboard", "webdav", "s3"} {
-		t.Run(kind, func(t *testing.T) {
-			name := "红色 +~*.png"
-			payload := bytes.Repeat([]byte("PNG/test"), maxFrame/8+500)
-			profilePath, assetPath, bucketPath := "/base/SyncClipboard.json", "/base/file/"+name, ""
+		for _, media := range []struct{ kind, name string }{
+			{"Image", "红色 +~*.png"},
+			{"File", "资料 # 测试+1.bin"},
+		} {
+			t.Run(kind+"/"+media.kind, func(t *testing.T) { testAttachmentRoundTrip(t, kind, media.kind, media.name, false) })
 			if kind == "s3" {
-				profilePath, assetPath, bucketPath = "/base/media-test/desktop/SyncClipboard.json", "/base/media-test/desktop/file/"+name, "/base/media-test"
+				t.Run("virtual-host/"+media.kind, func(t *testing.T) { testAttachmentRoundTrip(t, kind, media.kind, media.name, true) })
 			}
-			var lock sync.Mutex
-			var published profile
-			var object []byte
-			folderReady := kind != "webdav"
-			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				lock.Lock()
-				defer lock.Unlock()
-				switch kind {
-				case "s3":
-					if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=test/") {
-						t.Error("S3 request missed SigV4 authorization")
-					}
-				default:
-					user, password, ok := r.BasicAuth()
-					if !ok || user != "test" || password != "secret" {
-						t.Error("HTTP request missed credentials")
-					}
-				}
-				switch {
-				case r.Method == "MKCOL" && r.URL.Path == "/base/file/":
-					folderReady = true
-					w.WriteHeader(http.StatusCreated)
-				case r.Method == "PROPFIND" && r.URL.Path == "/base" && r.Header.Get("Depth") == "0":
-					w.WriteHeader(http.StatusMultiStatus)
-				case r.Method == http.MethodGet && r.URL.Path == bucketPath && r.URL.Query().Get("list-type") == "2":
-					if r.URL.Query().Get("prefix") != "desktop" {
-						t.Error("S3 test did not use configured prefix")
-					}
-				case r.Method == http.MethodPut && r.URL.Path == assetPath && folderReady:
-					var err error
-					object, err = io.ReadAll(r.Body)
-					if err != nil {
-						t.Error(err)
-					}
-					w.WriteHeader(http.StatusNoContent)
-				case r.Method == http.MethodPut && r.URL.Path == profilePath:
-					if !bytes.Equal(object, payload) {
-						t.Error("profile published before its attachment")
-					}
-					if err := json.NewDecoder(r.Body).Decode(&published); err != nil {
-						t.Error(err)
-					}
-					w.WriteHeader(http.StatusNoContent)
-				case r.Method == http.MethodGet && r.URL.Path == profilePath:
-					json.NewEncoder(w).Encode(published)
-				case r.Method == http.MethodGet && r.URL.Path == assetPath:
-					// Send a chunked reply, as a WebDAV proxy may omit Content-Length.
-					w.(http.Flusher).Flush()
-					w.Write(object)
-				default:
-					t.Errorf("unexpected %s %s", r.Method, r.URL)
-					http.NotFound(w, r)
-				}
-			}))
-			defer remote.Close()
+		}
+	}
+}
 
-			user, secret, preview, hash := "test", "secret", "preview", "media-hash"
-			target := server{Type: kind, URL: remote.URL + "/base", Username: &user, Password: &secret, Bucket: "media-test", Prefix: "/desktop/"}
-			size := int64(len(payload))
-			dto := profile{Type: "Image", Text: &preview, Hash: &hash, HasData: true, Size: &size, DataName: &name}
-			conn := fileTestConnection(t, remote.Client())
-			writeTestRequest(t, conn, request{Operation: "uploadFile", Server: target, Profile: &dto, Media: true, Size: &size, FileName: name})
-			if initial := readTestResponse(t, conn); initial.Error != "" {
-				t.Fatal(initial.Error)
+func testAttachmentRoundTrip(t *testing.T, kind, profileType, name string, virtual bool) {
+	payload := bytes.Repeat([]byte("PNG/test"), maxFrame/8+500)
+	profilePath, assetPath, bucketPath := "/base/SyncClipboard.json", "/base/file/"+name, ""
+	if kind == "s3" {
+		profilePath, assetPath, bucketPath = "/base/media-test/desktop/SyncClipboard.json", "/base/media-test/desktop/file/"+name, "/base/media-test"
+	}
+	if virtual {
+		profilePath, assetPath, bucketPath = "/desktop/SyncClipboard.json", "/desktop/file/"+name, "/"
+	}
+	var lock sync.Mutex
+	var published profile
+	var object []byte
+	folderReady := kind != "webdav"
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lock.Lock()
+		defer lock.Unlock()
+		switch kind {
+		case "s3":
+			if virtual && r.Host != "media-test.cos.example.test" {
+				http.Error(w, "PathStyleDomainForbidden", http.StatusForbidden)
+				return
 			}
-			if _, err := conn.Write(payload); err != nil {
-				t.Fatal(err)
+			if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=test/") {
+				t.Error("S3 request missed SigV4 authorization")
 			}
-			if result := readTestResponse(t, conn); result.Error != "" {
-				t.Fatal(result.Error)
+		default:
+			user, password, ok := r.BasicAuth()
+			if !ok || user != "test" || password != "secret" {
+				t.Error("HTTP request missed credentials")
 			}
-			if result := transfer(remote.Client(), request{Operation: "test", Server: target}); result.Error != "" {
-				t.Fatal(result.Error)
+		}
+		switch {
+		case r.Method == "MKCOL" && r.URL.Path == "/base/file/":
+			folderReady = true
+			w.WriteHeader(http.StatusCreated)
+		case r.Method == "PROPFIND" && r.URL.Path == "/base" && r.Header.Get("Depth") == "0":
+			w.WriteHeader(http.StatusMultiStatus)
+		case r.Method == http.MethodGet && r.URL.Path == bucketPath && r.URL.Query().Get("list-type") == "2":
+			if r.URL.Query().Get("prefix") != "desktop" {
+				t.Error("S3 test did not use configured prefix")
 			}
-			if result := transfer(remote.Client(), request{Operation: "get", Server: target, Media: true}); result.Profile == nil ||
-				result.Profile.DataName == nil || *result.Profile.DataName != name {
-				t.Fatalf("unexpected media profile: %+v", result)
+		case r.Method == http.MethodPut && r.URL.Path == assetPath && folderReady:
+			var err error
+			object, err = io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
 			}
-			if result := transfer(remote.Client(), request{Operation: "get", Server: target}); result.Profile != nil {
-				t.Fatal("returned media to a legacy APK")
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPut && r.URL.Path == profilePath:
+			if !bytes.Equal(object, payload) {
+				t.Error("profile published before its attachment")
 			}
+			if err := json.NewDecoder(r.Body).Decode(&published); err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == profilePath:
+			json.NewEncoder(w).Encode(published)
+		case r.Method == http.MethodGet && r.URL.Path == assetPath:
+			// Send a chunked reply, as a WebDAV proxy may omit Content-Length.
+			w.(http.Flusher).Flush()
+			w.Write(object)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer remote.Close()
 
-			limit := size - 1
-			writeTestRequest(t, conn, request{Operation: "downloadFile", Server: target, FileName: name, MaxSize: &limit})
-			got, result := readTestDownload(t, conn)
-			if result.Error == "" || int64(len(got)) > limit {
-				t.Fatalf("exceeded download limit: %d bytes, %+v", len(got), result)
-			}
-			writeTestRequest(t, conn, request{Operation: "downloadFile", Server: target, FileName: name, MaxSize: &size})
-			got, result = readTestDownload(t, conn)
-			if result.Error != "" || !bytes.Equal(got, payload) {
-				t.Fatalf("invalid download: %d bytes, %+v", len(got), result)
-			}
-		})
+	user, secret, preview, hash := "test", "secret", "preview", "media-hash"
+	target := server{Type: kind, URL: remote.URL + "/base", Username: &user, Password: &secret, Bucket: "media-test", Prefix: "/desktop/"}
+	if virtual {
+		target.URL = "http://cos.example.test"
+		// Route the signed request to the local fixture without rewriting its Host header.
+		remote.Client().Transport = &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, remote.Listener.Addr().String())
+		}}
+		defer remote.Client().CloseIdleConnections()
+		target.PathStyle = true
+		if result := transfer(remote.Client(), request{Operation: "get", Server: target}); !strings.Contains(result.Error, "HTTP 403") {
+			t.Fatalf("expected path style rejection, got %q", result.Error)
+		}
+		target.PathStyle = false
+	}
+	size := int64(len(payload))
+	dto := profile{Type: profileType, Text: &preview, Hash: &hash, HasData: true, Size: &size, DataName: &name}
+	conn := fileTestConnection(t, remote.Client())
+	writeTestRequest(t, conn, request{Operation: "uploadFile", Server: target, Profile: &dto, Media: true, Size: &size, FileName: name})
+	if initial := readTestResponse(t, conn); initial.Error != "" {
+		t.Fatal(initial.Error)
+	}
+	if _, err := conn.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if result := readTestResponse(t, conn); result.Error != "" {
+		t.Fatal(result.Error)
+	}
+	if result := transfer(remote.Client(), request{Operation: "test", Server: target}); result.Error != "" {
+		t.Fatal(result.Error)
+	}
+	if result := transfer(remote.Client(), request{Operation: "get", Server: target, Media: true}); result.Profile == nil ||
+		result.Profile.Type != profileType || result.Profile.DataName == nil || *result.Profile.DataName != name {
+		t.Fatalf("unexpected media profile: %+v", result)
+	}
+	if result := transfer(remote.Client(), request{Operation: "get", Server: target}); result.Profile != nil {
+		t.Fatal("returned media to a legacy APK")
+	}
+
+	limit := size - 1
+	writeTestRequest(t, conn, request{Operation: "downloadFile", Server: target, FileName: name, MaxSize: &limit})
+	got, result := readTestDownload(t, conn)
+	if result.Error == "" || int64(len(got)) > limit {
+		t.Fatalf("exceeded download limit: %d bytes, %+v", len(got), result)
+	}
+	writeTestRequest(t, conn, request{Operation: "downloadFile", Server: target, FileName: name, MaxSize: &size})
+	got, result = readTestDownload(t, conn)
+	if result.Error != "" || !bytes.Equal(got, payload) {
+		t.Fatalf("invalid download: %d bytes, %+v", len(got), result)
 	}
 }
 
@@ -354,7 +383,7 @@ func TestOfficialServer(t *testing.T) {
 	defer cancel()
 	events := make(chan string, 4)
 	go func() {
-		_ = listenSignalR(ctx, client, target, func(event string) error {
+		_ = listenSignalR(ctx, client, target, func(event string, _ *profile) error {
 			select {
 			case events <- event:
 				return nil
@@ -409,4 +438,66 @@ func TestOfficialServer(t *testing.T) {
 	if reply.Error != "" || !bytes.Equal(data, payload) {
 		t.Fatalf("official file download failed: %+v, %d bytes", reply, len(data))
 	}
+}
+
+func TestEngineUsesPushWhileGetIsBlocked(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/SyncClipboardHub/negotiate":
+			io.WriteString(w, `{"connectionToken":"ok"}`)
+		case "/SyncClipboardHub":
+			ws, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer ws.CloseNow()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, _, err := ws.Read(ctx); err != nil {
+				return
+			}
+			select {
+			case <-started:
+			case <-ctx.Done():
+				return
+			}
+			event := fmt.Sprintf(`{"type":1,"target":"RemoteProfileChanged","arguments":[{"type":"Text","hash":"%x","text":"fresh","hasData":false}]}`, sha256.Sum256([]byte("fresh")))
+			if err := ws.Write(ctx, websocket.MessageText, []byte("{}\x1e"+event+"\x1e")); err != nil {
+				return
+			}
+			ws.Read(ctx)
+		case "/SyncClipboard.json":
+			once.Do(func() { close(started) })
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			io.WriteString(w, `{"type":"Text","text":"old"}`)
+		}
+	}))
+	defer remote.Close()
+	d := syncDaemon{client: remote.Client(), queue: t.TempDir()}
+	cfg := request{EngineKey: strings.Repeat("b", 64), Server: server{Type: "syncclipboard", URL: remote.URL},
+		Engine: &engineSettings{Enabled: true, Push: true, Interval: 60000}}
+	defer d.configure(request{Engine: &engineSettings{}})
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		st := d.configure(cfg).Engine
+		if st.Connected && st.PushConnected && st.Profile != nil && *st.Profile.Text == "fresh" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("push waited for blocked GET")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pushedProfile([]json.RawMessage{json.RawMessage(`{}`)}) != nil {
+		t.Fatal("incomplete push should trigger a fetch")
+	}
+	close(release)
 }

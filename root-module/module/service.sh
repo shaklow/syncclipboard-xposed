@@ -11,6 +11,7 @@ if command -v flock >/dev/null 2>&1; then
     flock -n 9 || exit 0
 fi
 [ -z "$(module_helper_pids)" ] || exit 0
+export SYNCCLIPBOARD_ROOT_STATE="$module_state_dir"
 export SSL_CERT_DIR=/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts
 
 child_pid=

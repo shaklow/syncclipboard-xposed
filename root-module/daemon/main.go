@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
@@ -51,20 +52,33 @@ type profile struct {
 }
 
 type request struct {
-	Operation string   `json:"operation"`
-	Server    server   `json:"server"`
-	Profile   *profile `json:"profile"`
-	Media     bool     `json:"media"`
-	FileName  string   `json:"fileName"`
-	Size      *int64   `json:"size"`
-	MaxSize   *int64   `json:"maxSize"`
+	AfterEvent    int64           `json:"afterEvent"`
+	Engine        *engineSettings `json:"engine"`
+	EngineKey     string          `json:"engineKey"`
+	Operation     string          `json:"operation"`
+	Server        server          `json:"server"`
+	Profile       *profile        `json:"profile"`
+	Media         bool            `json:"media"`
+	Extended      bool            `json:"extended"`
+	FileName      string          `json:"fileName"`
+	Size          *int64          `json:"size"`
+	MaxSize       *int64          `json:"maxSize"`
+	HistoryID     string          `json:"historyId"`
+	Page          int             `json:"page"`
+	Types         int             `json:"types"`
+	ModifiedAfter string          `json:"modifiedAfter"`
+	Payload       json.RawMessage `json:"payload"`
+	DataHash      string          `json:"dataHash"`
 }
 
 type response struct {
-	Profile *profile `json:"profile,omitempty"`
-	Error   string   `json:"error,omitempty"`
-	Size    *int64   `json:"size,omitempty"`
-	Event   string   `json:"event,omitempty"`
+	Engine   *engineStatus   `json:"engine,omitempty"`
+	Profile  *profile        `json:"profile,omitempty"`
+	Error    string          `json:"error,omitempty"`
+	Size     *int64          `json:"size,omitempty"`
+	Event    string          `json:"event,omitempty"`
+	Payload  json.RawMessage `json:"payload,omitempty"`
+	DataHash string          `json:"dataHash,omitempty"`
 }
 
 func main() {
@@ -76,15 +90,22 @@ func main() {
 	client := &http.Client{
 
 		Transport: &http.Transport{
-			DialContext:           (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
+			DialContext:           (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
 			ForceAttemptHTTP2:     true,
+			TLSHandshakeTimeout:   10 * time.Second,
 			IdleConnTimeout:       30 * time.Second,
-			ResponseHeaderTimeout: 8 * time.Second,
+			ResponseHeaderTimeout: 20 * time.Second,
 			MaxIdleConns:          4,
 		},
 		CheckRedirect: followClipboardReadRedirect,
 	}
-	go runEndpoint(fileRendezvous, func(conn net.Conn) { serveFiles(conn, client) })
+	state := os.Getenv("SYNCCLIPBOARD_ROOT_STATE")
+	if state == "" {
+		state = "/data/adb/.syncclipboard_root_network"
+	}
+	engine := &syncDaemon{client: client, queue: filepath.Join(state, "queue")}
+	go runEndpoint(fileRendezvous, func(conn net.Conn) { serveFilesWithEngine(conn, client, engine) })
+	go runEndpoint("syncclipboard-root-engine-v1", func(conn net.Conn) { serveWithEngine(conn, client, engine) })
 	go runEndpoint(pushRendezvous, func(conn net.Conn) { servePush(conn, client) })
 	runEndpoint(rendezvous, func(conn net.Conn) { serve(conn, client) })
 }
@@ -191,12 +212,27 @@ func checkPeerUID(socket *net.UnixConn, uid uint32) error {
 }
 
 func serve(conn net.Conn, client *http.Client) {
+	serveWithEngine(conn, client, nil)
+}
+
+func serveWithEngine(conn net.Conn, client *http.Client, engine *syncDaemon) {
 	for {
 		req, err := readRequest(conn)
 		if err != nil {
 			return
 		}
-		if writeResponse(conn, transfer(client, req)) != nil {
+		var reply response
+		switch {
+		case engine != nil && req.Operation == "engineSync":
+			reply = engine.configure(req)
+		case engine != nil && req.Operation == "engineQueue":
+			if err := engine.enqueue(req, nil); err != nil {
+				reply.Error = err.Error()
+			}
+		default:
+			reply = transfer(client, req)
+		}
+		if writeResponse(conn, reply) != nil {
 			return
 		}
 	}
@@ -238,7 +274,30 @@ func writeResponse(conn net.Conn, result response) error {
 }
 
 func transfer(client *http.Client, req request) response {
+	// The Android metadata socket times out at 12s. Only replay read-only
+	// operations, including the POST-based history query.
+	switch req.Operation {
+	case "historyQuery", "historyTime", "historyGet", "historyStatistics":
+		budget, firstAttempt := 11*time.Second, 5*time.Second
+		// New Android clients reserve a longer IPC deadline for paginated reads.
+		if req.Extended && req.Operation == "historyQuery" {
+			budget, firstAttempt = 65*time.Second, 30*time.Second
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), budget)
+		defer cancel()
+		first, stop := context.WithTimeout(ctx, firstAttempt)
+		reply := transferHistory(first, client, req, nil)
+		stop()
+		if reply.Error != historyUnavailable && reply.Error != historyReadFailure {
+			return reply
+		}
+		client.CloseIdleConnections()
+		return transferHistory(ctx, client, req, nil)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
+	if strings.HasPrefix(req.Operation, "history") {
+		return transferHistory(ctx, client, req, nil)
+	}
 	return transferProfile(ctx, client, req, false)
 }

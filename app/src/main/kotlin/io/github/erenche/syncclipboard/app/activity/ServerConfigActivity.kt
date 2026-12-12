@@ -380,7 +380,11 @@ private fun ServerEditPage(
     var region by remember { mutableStateOf(server?.region ?: "") }
     var bucketName by remember { mutableStateOf(server?.bucketName ?: "") }
     var objectPrefix by remember { mutableStateOf(server?.objectPrefix ?: "") }
-    var forcePathStyle by remember { mutableStateOf(server?.forcePathStyle ?: false) }
+    // 保留旧配置的缺省值，首次切换后明确记录用户选择。
+    var pathStyleChoice by remember {
+        mutableStateOf(if (server?.type == ServerType.s3) server.forcePathStyle else false)
+    }
+    val forcePathStyle = pathStyleChoice ?: url.isNotBlank()
     var showPassword by remember { mutableStateOf(false) }
     var isTesting by remember { mutableStateOf(false) }
 
@@ -394,7 +398,7 @@ private fun ServerEditPage(
         region = if (serverType == ServerType.s3 && region.isNotBlank()) region else null,
         bucketName = if (serverType == ServerType.s3) bucketName else null,
         objectPrefix = if (serverType == ServerType.s3 && objectPrefix.isNotBlank()) objectPrefix else null,
-        forcePathStyle = serverType == ServerType.s3 && forcePathStyle
+        forcePathStyle = if (serverType == ServerType.s3) pathStyleChoice else null
     )
 
     /** 必填字段校验，返回错误提示（null 表示通过） */
@@ -545,13 +549,13 @@ private fun ServerEditPage(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { forcePathStyle = !forcePathStyle }
+                                .clickable { pathStyleChoice = !forcePathStyle }
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Switch(
                                 checked = forcePathStyle,
-                                onCheckedChange = { forcePathStyle = it }
+                                onCheckedChange = { pathStyleChoice = it }
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
@@ -560,6 +564,11 @@ private fun ServerEditPage(
                                 color = MiuixTheme.colorScheme.onSurface
                             )
                         }
+                        Text(
+                            text = stringResource(R.string.server_path_style_hint),
+                            fontSize = 13.sp,
+                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
                     }
                 }
             }

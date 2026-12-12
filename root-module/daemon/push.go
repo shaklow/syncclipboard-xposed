@@ -39,14 +39,17 @@ func servePush(conn net.Conn, client *http.Client) {
 		conn.Read(unused[:])
 		cancel()
 	}()
-	if err := listenSignalR(ctx, client, req.Server, func(event string) error {
+	if err := listenSignalR(ctx, client, req.Server, func(event string, _ *profile) error {
+		if event == "history" {
+			return nil
+		}
 		return writeResponse(conn, response{Event: event})
 	}); err != nil && ctx.Err() == nil {
 		writeResponse(conn, response{Error: "SignalR connection ended"})
 	}
 }
 
-func listenSignalR(ctx context.Context, client *http.Client, target server, emit func(string) error) error {
+func listenSignalR(ctx context.Context, client *http.Client, target server, emit func(string, *profile) error) error {
 	hub, err := parseHTTPURL(target.URL)
 	if err != nil {
 		return err
@@ -80,7 +83,7 @@ func listenSignalR(ctx context.Context, client *http.Client, target server, emit
 }
 
 func negotiateSignalR(ctx context.Context, client *http.Client, target server, endpoint string) string {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, http.NoBody)
 	if err != nil {
@@ -105,8 +108,8 @@ func negotiateSignalR(ctx context.Context, client *http.Client, target server, e
 	return result.ID
 }
 
-func readSignalR(ctx context.Context, client *http.Client, endpoint string, headers http.Header, emit func(string) error) (bool, error) {
-	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+func readSignalR(ctx context.Context, client *http.Client, endpoint string, headers http.Header, emit func(string, *profile) error) (bool, error) {
+	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	socket, _, err := websocket.Dial(dialCtx, endpoint, &websocket.DialOptions{HTTPClient: client, HTTPHeader: headers})
 	cancel()
 	if err != nil {
@@ -114,7 +117,7 @@ func readSignalR(ctx context.Context, client *http.Client, endpoint string, head
 	}
 	defer socket.CloseNow()
 	socket.SetReadLimit(maxFrame)
-	handshakeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	handshakeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	err = socket.Write(handshakeCtx, websocket.MessageText, []byte("{\"protocol\":\"json\",\"version\":1}\x1e"))
 	cancel()
 	if err != nil {
@@ -128,7 +131,7 @@ func readSignalR(ctx context.Context, client *http.Client, endpoint string, head
 	for {
 		timeout := 45 * time.Second
 		if !connected {
-			timeout = 5 * time.Second
+			timeout = 15 * time.Second
 		}
 		readCtx, cancel := context.WithTimeout(ctx, timeout)
 		kind, data, err := socket.Read(readCtx)
@@ -147,9 +150,10 @@ func readSignalR(ctx context.Context, client *http.Client, endpoint string, head
 			}
 			pending = rest
 			var msg struct {
-				Type   int    `json:"type"`
-				Target string `json:"target"`
-				Error  string `json:"error"`
+				Type      int               `json:"type"`
+				Target    string            `json:"target"`
+				Arguments []json.RawMessage `json:"arguments"`
+				Error     string            `json:"error"`
 			}
 			if err := json.Unmarshal(record, &msg); err != nil {
 				return connected, err
@@ -159,7 +163,7 @@ func readSignalR(ctx context.Context, client *http.Client, endpoint string, head
 					return false, errors.New("SignalR handshake rejected")
 				}
 				connected = true
-				if err := emit("connected"); err != nil {
+				if err := emit("connected", nil); err != nil {
 					return true, err
 				}
 				go sendSignalRPings(ctx, socket)
@@ -167,7 +171,11 @@ func readSignalR(ctx context.Context, client *http.Client, endpoint string, head
 			}
 			switch {
 			case msg.Type == 1 && msg.Target == "RemoteProfileChanged":
-				if err := emit("changed"); err != nil {
+				if err := emit("changed", pushedProfile(msg.Arguments)); err != nil {
+					return true, err
+				}
+			case msg.Type == 1 && msg.Target == "RemoteHistoryChanged":
+				if err := emit("history", nil); err != nil {
 					return true, err
 				}
 			case msg.Type == 7:
@@ -185,7 +193,7 @@ func sendSignalRPings(ctx context.Context, socket *websocket.Conn) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			pingCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			err := socket.Write(pingCtx, websocket.MessageText, []byte("{\"type\":6}\x1e"))
 			cancel()
 			if err != nil {
@@ -193,4 +201,15 @@ func sendSignalRPings(ctx context.Context, socket *websocket.Conn) {
 			}
 		}
 	}
+}
+
+// A full profile is the same DTO returned by GET. Older servers and incomplete
+// notifications still use the ordinary fetch path.
+func pushedProfile(args []json.RawMessage) *profile {
+	var p profile
+	if len(args) == 0 || json.Unmarshal(args[0], &p) != nil || p.Hash == nil ||
+		!sha256Hex.MatchString(*p.Hash) || (!isText(&p) && !isAttachment(&p)) {
+		return nil
+	}
+	return &p
 }

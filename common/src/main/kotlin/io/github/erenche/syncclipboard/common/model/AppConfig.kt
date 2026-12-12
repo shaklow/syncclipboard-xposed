@@ -71,7 +71,7 @@ data class AppConfig(
     val enableSignalRPush: Boolean = true,
     /** Android 17 局域网兼容：为 SystemUI 补充网络权限。 */
     val enableSystemUiLocalNetworkAccess: Boolean = true,
-    /** 使用安装在 KernelSU / Magisk 中的文本联网组件。 */
+    /** 使用安装在 KernelSU / Magisk 中的后台同步组件。 */
     val useRootNetworkModule: Boolean = false
 )
 

@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -39,13 +40,32 @@ internal class RootNetworkTransport(
 ) : Closeable {
     private val metadata = Lane("network", 12_000)
     private val files = Lane("files", 25_000)
+    private val engine = Lane("engine", 3_000)
     private var closed = false
 
     suspend fun exchange(
         operation: String, server: ServerConfig, profile: ProfileDto? = null, isOpen: () -> Boolean
     ): ProfileDto? = metadata.exchange(
-        Request(operation, server.toTarget(), profile, media = true), isOpen
+        Request(operation, server.toTarget(), profile, media = true, extended = true), isOpen
     ) { it.response().checked().profile }
+
+    suspend fun history(
+        server: ServerConfig, operation: String, profileId: String? = null,
+        page: Int = 0, modifiedAfter: String? = null, types: Int = 0,
+        payload: JsonElement? = null, file: File? = null, fileName: String? = null,
+        dataHash: String? = null, isOpen: () -> Boolean
+    ): JsonElement? {
+        val request = Request(
+            operation, server.toTarget(), extended = true, historyId = profileId, page = page,
+            modifiedAfter = modifiedAfter, types = types, payload = payload, size = file?.length(),
+            fileName = fileName, dataHash = dataHash
+        )
+        return if (file == null) {
+            metadata.exchange(request, isOpen) { it.response().checked().payload }
+        } else {
+            sendFile(request, file, null, isOpen).payload
+        }
+    }
 
     suspend fun upload(
         server: ServerConfig,
@@ -53,11 +73,19 @@ internal class RootNetworkTransport(
         file: File,
         profile: ProfileDto?,
         progress: ((Long, Long) -> Unit)?,
+        operation: String = "uploadFile",
+        engineKey: String? = null,
         isOpen: () -> Boolean
     ) {
-        val total = profile?.size ?: file.length()
-        val request = Request("uploadFile", server.toTarget(), profile, media = true, fileName = name, size = total)
-        files.exchange(request, isOpen) { wire ->
+        val request = Request(operation, server.toTarget(), profile, media = true, fileName = name, size = file.length(), engineKey = engineKey)
+        sendFile(request, file, progress, isOpen)
+    }
+
+    private suspend fun sendFile(
+        request: Request, file: File, progress: ((Long, Long) -> Unit)?, isOpen: () -> Boolean
+    ): Response {
+        val total = checkNotNull(request.size)
+        return files.exchange(request, isOpen) { wire ->
             wire.response().checked()
             var sent = 0L
             progress?.invoke(0, total)
@@ -85,58 +113,76 @@ internal class RootNetworkTransport(
         maxSize: Long?,
         expectedHash: String?,
         progress: ((Float) -> Unit)?,
-        isOpen: () -> Boolean
-    ): String = downloadToFile(path) { destination ->
-        files.exchange(Request("downloadFile", server.toTarget(), fileName = name, maxSize = maxSize), isOpen) { wire ->
-            val size = wire.response().checked().size ?: throw IOException("Missing file transfer size")
-            val digest = expectedHash?.let { MessageDigest.getInstance("SHA-256") }
-            var received = 0L
-            val buffer = ByteArray(CHUNK)
-            progress?.invoke(0f)
-            while (true) {
-                coroutineContext.ensureActive()
-                if (!isOpen()) throw IOException("Clipboard server changed")
-                val count = wire.input.readInt()
-                if (count == 0) break
-                if (count !in 1..CHUNK) throw IOException("Invalid clipboard file frame")
-                received += count
-                if ((size >= 0 && received > size) || (maxSize != null && received > maxSize)) {
-                    throw IOException("Clipboard file exceeds the download size limit")
-                }
-                wire.input.readFully(buffer, 0, count)
-                destination.write(buffer, 0, count)
-                digest?.update(buffer, 0, count)
-                if (size > 0) progress?.invoke(received.toFloat() / size)
-            }
-            wire.response().checked()
-            if (size >= 0 && received != size) throw IOException("Incomplete clipboard file")
-            if (digest != null && !digest.digest().joinToString("") { "%02x".format(it) }.equals(expectedHash, true)) {
-                throw IOException("Clipboard file hash mismatch")
-            }
-            progress?.invoke(1f)
-        }
-    }
+        isOpen: () -> Boolean,
+        validate: (File) -> Unit = {}
+    ): String = checkNotNull(receiveFile(
+        Request("downloadFile", server.toTarget(), fileName = name, maxSize = maxSize), path, expectedHash, progress, isOpen, validate
+    ))
 
-    @Synchronized
-    fun pushEndpoint(): Endpoint {
-        if (closed) throw RootNetworkException("Root network transport closed")
-        return Endpoint(context, scope, "push", 0)
-    }
+    suspend fun downloadHistory(server: ServerConfig, profileId: String, path: String, isOpen: () -> Boolean): String? =
+        receiveFile(Request("historyDownloadFile", server.toTarget(), historyId = profileId), path, null, null, isOpen)
 
-    suspend fun subscribe(endpoint: Endpoint, server: ServerConfig, event: (String) -> Unit) {
-        withContext(Dispatchers.IO) {
-            val socket = endpoint.connection()
-            try {
-                val wire = Wire(socket)
-                wire.request(Request("subscribe", server.toTarget()))
+    private suspend fun receiveFile(
+        request: Request, path: String, expectedHash: String?, progress: ((Float) -> Unit)?, isOpen: () -> Boolean,
+        validate: (File) -> Unit = {}
+    ): String? = try {
+        downloadToFile(path, validate) { destination ->
+            files.exchange(request, isOpen) { wire ->
+                val initial = wire.response().checked()
+                if (initial.event == "missing") throw RemoteError(MISSING_FILE)
+                val size = initial.size ?: throw IOException("Missing file transfer size")
+                val hash = expectedHash ?: initial.dataHash
+                val digest = hash?.let { MessageDigest.getInstance("SHA-256") }
+                val maxSize = request.maxSize
+                var received = 0L
+                val buffer = ByteArray(CHUNK)
+                progress?.invoke(0f)
                 while (true) {
                     coroutineContext.ensureActive()
-                    val message = wire.response().checked()
-                    message.event?.let(event)
+                    if (!isOpen()) throw IOException("Clipboard server changed")
+                    val count = wire.input.readInt()
+                    if (count == 0) break
+                    if (count !in 1..CHUNK) throw IOException("Invalid clipboard file frame")
+                    received += count
+                    if ((size >= 0 && received > size) || (maxSize != null && received > maxSize)) {
+                        throw IOException("Clipboard file exceeds the download size limit")
+                    }
+                    wire.input.readFully(buffer, 0, count)
+                    destination.write(buffer, 0, count)
+                    digest?.update(buffer, 0, count)
+                    if (size > 0) progress?.invoke(received.toFloat() / size)
                 }
-            } finally {
-                endpoint.disconnect(socket)
+                wire.response().checked()
+                if (size >= 0 && received != size) throw IOException("Incomplete clipboard file")
+                if (digest != null && !digest.digest().joinToString("") { "%02x".format(it) }.equals(hash, true)) {
+                    throw IOException("Clipboard file hash mismatch")
+                }
+                progress?.invoke(1f)
             }
+        }
+    } catch (e: RootNetworkException) {
+        if (e.message == MISSING_FILE) null else throw e
+    }
+
+    private var afterEvent = 0L
+
+    suspend fun configure(
+        server: ServerConfig, key: String, settings: RootEngineSettings, isOpen: () -> Boolean
+    ): RootEngineStatus = engine.exchange(
+        Request("engineSync", server.toTarget(), engineKey = key, engine = settings, afterEvent = afterEvent), isOpen
+    ) {
+        val state = it.response().checked().engine ?: throw IOException("Missing Root sync state")
+        for (event in state.events) {
+            if (event.id <= afterEvent) continue
+            io.github.erenche.syncclipboard.common.util.Logger.root(event.at, event.action, event.failure)
+            afterEvent = event.id
+        }
+        state
+    }
+
+    suspend fun enqueue(server: ServerConfig, key: String, profile: ProfileDto, isOpen: () -> Boolean) {
+        engine.exchange(Request("engineQueue", server.toTarget(), profile = profile, engineKey = key), isOpen) {
+            it.response().checked()
         }
     }
 
@@ -145,9 +191,10 @@ internal class RootNetworkTransport(
         closed = true
         metadata.endpoint?.close()
         files.endpoint?.close()
+        engine.endpoint?.close()
     }
 
-    private fun ServerConfig.toTarget() = Target(type, url, username, password, region, bucketName, objectPrefix, forcePathStyle)
+    private fun ServerConfig.toTarget() = Target(type, url, username, password, region, bucketName, objectPrefix, usePathStyle)
 
     private inner class Lane(private val name: String, private val timeout: Int) {
         private val exchanges = Mutex()
@@ -169,6 +216,7 @@ internal class RootNetworkTransport(
                     val socket = listener.connection()
                     if (!isOpen()) throw RootNetworkException("Clipboard server changed")
                     try {
+                        socket.soTimeout = if (request.operation == "historyQuery") 75_000 else timeout
                         val wire = Wire(socket)
                         wire.request(request)
                         transfer(wire)
@@ -195,12 +243,18 @@ internal class RootNetworkTransport(
     @Serializable
     private data class Request(
         val operation: String, val server: Target, val profile: ProfileDto? = null, val media: Boolean = false,
-        val fileName: String? = null, val size: Long? = null, val maxSize: Long? = null
+        val extended: Boolean = false,
+        val fileName: String? = null, val size: Long? = null, val maxSize: Long? = null,
+        val historyId: String? = null, val page: Int = 0, val modifiedAfter: String? = null,
+        val types: Int = 0, val payload: JsonElement? = null, val dataHash: String? = null,
+        val engineKey: String? = null, val engine: RootEngineSettings? = null, val afterEvent: Long = 0
     )
 
     @Serializable
     private data class Response(
-        val profile: ProfileDto? = null, val error: String? = null, val size: Long? = null, val event: String? = null
+        val profile: ProfileDto? = null, val error: String? = null, val size: Long? = null, val event: String? = null,
+        val payload: JsonElement? = null, val dataHash: String? = null,
+        val engine: RootEngineStatus? = null
     ) {
         fun checked(): Response {
             error?.let { throw RemoteError(it) }
@@ -310,6 +364,7 @@ internal class RootNetworkTransport(
     private companion object {
         const val MAX_FRAME = 1 shl 20
         const val CHUNK = 64 * 1024
+        const val MISSING_FILE = "History attachment missing"
         val json = Json { ignoreUnknownKeys = true }
 
         fun Closeable.closeQuietly() {
@@ -317,5 +372,19 @@ internal class RootNetworkTransport(
         }
     }
 }
+
+@Serializable
+internal data class RootEngineSettings(val enabled: Boolean, val upload: Boolean, val push: Boolean, val interval: Long)
+
+@Serializable
+internal data class RootEngineStatus(
+    val version: String? = null, val pending: Int? = null, val uploadedAt: Long = 0,
+    val uploadedHash: String? = null, val failure: String? = null, val uploadFailure: String? = null,
+    val events: List<RootEvent> = emptyList(),
+    val connected: Boolean, val pushConnected: Boolean, val profile: ProfileDto? = null, val historyChanged: Long = 0
+)
+
+@Serializable
+internal data class RootEvent(val id: Long, val at: Long, val action: String, val failure: String? = null)
 
 internal class RootNetworkException(message: String, cause: Throwable? = null) : IOException(message, cause)

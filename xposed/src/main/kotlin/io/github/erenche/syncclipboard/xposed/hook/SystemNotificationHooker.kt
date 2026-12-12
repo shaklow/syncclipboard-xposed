@@ -76,7 +76,7 @@ object SystemNotificationHooker {
             installed = true
             Logger.info(TAG, "NMS enqueueNotificationInternal hooked (system_server)")
         } catch (e: Throwable) {
-            Logger.warn(TAG, "Failed to hook NMS: ${e.message}")
+            Logger.warn(TAG, "Failed to hook NMS: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
         }
     }
 
@@ -183,7 +183,7 @@ object SystemNotificationHooker {
             sendBroadcastAsUser(ctx, intent)
             Logger.info(TAG, "body (len=${body.length}) from $pkg broadcast sent")
         } catch (e: Throwable) {
-            Logger.warn(TAG, "forward failed: ${e.message}")
+            Logger.warn(TAG, "forward failed: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
         }
     }
 

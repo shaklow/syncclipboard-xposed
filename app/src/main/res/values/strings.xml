@@ -66,6 +66,7 @@
     <string name="server_bucket">Bucket Name</string>
     <string name="server_prefix">Object Prefix</string>
     <string name="server_path_style">Force Path Style</string>
+    <string name="server_path_style_hint">For Tencent COS, enter the regional endpoint without the bucket and turn this off. Enable it for services that require the bucket in the path.</string>
     <string name="server_add">Add Server</string>
     <string name="server_edit">Edit Server</string>
     <string name="server_delete">Delete Server</string>

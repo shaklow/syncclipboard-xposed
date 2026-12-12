@@ -96,7 +96,7 @@ func transferProfile(ctx context.Context, client *http.Client, req request, file
 	}
 	res, err := client.Do(httpReq)
 	if err != nil {
-		return response{Error: "Clipboard server is unreachable"}
+		return response{Error: "Clipboard server is unreachable (" + networkCategory(err) + ")"}
 	}
 	defer res.Body.Close()
 	if method == "PROPFIND" {
@@ -123,7 +123,9 @@ func transferProfile(ctx context.Context, client *http.Client, req request, file
 	if json.Unmarshal(data, &remote) != nil || remote == nil || remote.Type == "" {
 		return response{Error: "Invalid remote clipboard JSON"}
 	}
-	if req.Operation == "test" || (!isText(remote) && !(req.Media && isAttachment(remote))) {
+	media := req.Media && isAttachment(remote) &&
+		(req.Extended || remote.Type == "Image" || remote.Type == "File")
+	if req.Operation == "test" || (!isText(remote) && !media) {
 		return response{}
 	}
 	return response{Profile: remote}
@@ -139,7 +141,7 @@ func isText(data *profile) bool {
 }
 
 func isAttachment(data *profile) bool {
-	return data != nil && (data.Type == "Image" || data.Type == "File") && data.HasData &&
+	return data != nil && (data.Type == "Image" || data.Type == "File" || data.Type == "Group" || data.Type == "Text") && data.HasData &&
 		data.Text != nil && data.DataName != nil && validFileName(*data.DataName) &&
 		(data.Size == nil || *data.Size >= 0)
 }

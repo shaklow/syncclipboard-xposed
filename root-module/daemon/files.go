@@ -16,12 +16,16 @@ const fileChunk = 64 * 1024
 const fileTimeout = 2 * time.Minute
 
 func serveFiles(conn net.Conn, client *http.Client) {
+	serveFilesWithEngine(conn, client, nil)
+}
+
+func serveFilesWithEngine(conn net.Conn, client *http.Client, engine *syncDaemon) {
 	for {
 		req, err := readRequest(conn)
 		if err != nil {
 			return
 		}
-		if !validFileName(req.FileName) {
+		if req.Operation != "historyDownloadFile" && !validFileName(req.FileName) {
 			if writeResponse(conn, response{Error: "Invalid clipboard filename"}) != nil {
 				return
 			}
@@ -29,10 +33,14 @@ func serveFiles(conn net.Conn, client *http.Client) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), fileTimeout)
 		switch req.Operation {
-		case "downloadFile":
+		case "downloadFile", "historyDownloadFile":
 			err = downloadFile(ctx, conn, client, req)
 		case "uploadFile":
 			err = uploadFile(ctx, conn, client, req)
+		case "historyUploadFile":
+			err = uploadHistoryFile(ctx, conn, client, req)
+		case "engineQueueFile":
+			err = engine.queueFile(conn, req)
 		default:
 			err = writeResponse(conn, response{Error: "Unknown file operation"})
 		}
@@ -45,7 +53,15 @@ func serveFiles(conn net.Conn, client *http.Client) {
 }
 
 func downloadFile(ctx context.Context, conn net.Conn, client *http.Client, req request) error {
-	httpReq, err := newBackendRequest(ctx, req.Server, http.MethodGet, "file/"+req.FileName, nil)
+	endpoint := "file/" + req.FileName
+	if req.Operation == "historyDownloadFile" {
+		path, err := historyPath(req.HistoryID)
+		if err != nil || req.Server.Type != "syncclipboard" {
+			return writeResponse(conn, response{Error: "Invalid history download"})
+		}
+		endpoint = path + "/data"
+	}
+	httpReq, err := newBackendRequest(ctx, req.Server, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return writeResponse(conn, response{Error: err.Error()})
 	}
@@ -55,6 +71,9 @@ func downloadFile(ctx context.Context, conn net.Conn, client *http.Client, req r
 		return writeResponse(conn, response{Error: "Clipboard file is unreachable"})
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound && req.Operation == "historyDownloadFile" {
+		return writeResponse(conn, response{Event: "missing"})
+	}
 	if res.StatusCode != http.StatusOK {
 		return writeResponse(conn, response{Error: fmt.Sprintf("File download returned HTTP %d", res.StatusCode)})
 	}
@@ -62,7 +81,8 @@ func downloadFile(ctx context.Context, conn net.Conn, client *http.Client, req r
 	if req.MaxSize != nil && (*req.MaxSize < 0 || size > *req.MaxSize) {
 		return writeResponse(conn, response{Error: "Clipboard file exceeds the download size limit"})
 	}
-	if err := writeResponse(conn, response{Size: &size}); err != nil {
+	hash := res.Header.Get("X-SyncClipboard-Transfer-Data-Hash")
+	if err := writeResponse(conn, response{Size: &size, DataHash: hash}); err != nil {
 		return err
 	}
 
@@ -102,22 +122,11 @@ func downloadFile(ctx context.Context, conn net.Conn, client *http.Client, req r
 func uploadFile(ctx context.Context, conn net.Conn, client *http.Client, req request) error {
 	if req.Size == nil || *req.Size < 0 ||
 		(req.Profile != nil && (!isAttachment(req.Profile) || *req.Profile.DataName != req.FileName ||
-			req.Profile.Size == nil || *req.Profile.Size != *req.Size)) {
+			((req.Profile.Type == "File" || req.Profile.Type == "Image") && req.Profile.Size != nil && *req.Profile.Size != *req.Size))) {
 		return writeResponse(conn, response{Error: "Invalid clipboard file metadata"})
 	}
-	if req.Server.Type == "webdav" {
-		dir, err := newBackendRequest(ctx, req.Server, "MKCOL", "file/", nil)
-		if err != nil {
-			return writeResponse(conn, response{Error: err.Error()})
-		}
-		res, err := client.Do(dir)
-		if err != nil {
-			return writeResponse(conn, response{Error: "WebDAV file directory is unreachable"})
-		}
-		res.Body.Close()
-		if !successful(res.StatusCode) && res.StatusCode != http.StatusMethodNotAllowed {
-			return writeResponse(conn, response{Error: fmt.Sprintf("WebDAV MKCOL returned HTTP %d", res.StatusCode)})
-		}
+	if message := prepareUpload(ctx, client, req.Server); message != "" {
+		return writeResponse(conn, response{Error: message})
 	}
 	source := &fileUploadBody{conn: conn, remaining: *req.Size}
 	var body io.Reader = source
@@ -163,6 +172,47 @@ func uploadFile(ctx context.Context, conn net.Conn, client *http.Client, req req
 	if req.Profile != nil {
 		req.Operation = "put"
 		result = transferProfile(ctx, client, req, true)
+	}
+	return writeResponse(conn, result)
+}
+
+func prepareUpload(ctx context.Context, client *http.Client, target server) string {
+	if target.Type != "webdav" {
+		return ""
+	}
+	dir, err := newBackendRequest(ctx, target, "MKCOL", "file/", nil)
+	if err != nil {
+		return err.Error()
+	}
+	res, err := client.Do(dir)
+	if err != nil {
+		return "WebDAV file directory is unreachable"
+	}
+	res.Body.Close()
+	if !successful(res.StatusCode) && res.StatusCode != http.StatusMethodNotAllowed {
+		return fmt.Sprintf("WebDAV MKCOL returned HTTP %d", res.StatusCode)
+	}
+	return ""
+}
+
+func uploadHistoryFile(ctx context.Context, conn net.Conn, client *http.Client, req request) error {
+	if req.Size == nil || *req.Size < 0 || req.Server.Type != "syncclipboard" || !historyID.MatchString(req.HistoryID) {
+		return writeResponse(conn, response{Error: "Invalid history attachment"})
+	}
+	if err := writeResponse(conn, response{}); err != nil {
+		return err
+	}
+	source := &fileUploadBody{conn: conn, remaining: *req.Size}
+	result := transferHistory(ctx, client, req, source)
+	source.Close()
+	if source.remaining != 0 {
+		conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		if _, err := io.CopyN(io.Discard, conn, source.remaining); err != nil {
+			return err
+		}
+		if result.Error == "" {
+			result = response{Error: "Server accepted an incomplete history attachment"}
+		}
 	}
 	return writeResponse(conn, result)
 }

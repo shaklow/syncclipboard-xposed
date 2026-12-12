@@ -58,7 +58,11 @@ import io.github.erenche.syncclipboard.app.component.FloatingBottomBar
 import io.github.erenche.syncclipboard.app.component.FloatingBottomBarItem
 import io.github.erenche.syncclipboard.app.component.rememberBlurBackdrop
 import io.github.erenche.syncclipboard.app.component.rememberMainPagerState
-import io.github.erenche.syncclipboard.app.util.ThemeState
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import io.github.erenche.syncclipboard.app.util.UiState
 import io.github.erenche.syncclipboard.app.viewmodel.MainViewModel
 import io.github.erenche.syncclipboard.app.viewmodel.UpdateInfo
@@ -98,6 +102,14 @@ class MainActivity : BaseActivity(), SyncClipboardApp.XposedServiceStateListener
         if (checkSelfPermission(localNetworkPermission) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(localNetworkPermission), 1001)
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    viewModel.refreshStatus()
+                    delay(5_000)
+                }
+            }
+        }
         setContent { MainScreen(viewModel) }
         SyncClipboardApp.addXposedServiceStateListener(this)
     }
@@ -113,6 +125,7 @@ class MainActivity : BaseActivity(), SyncClipboardApp.XposedServiceStateListener
         if (viewModel.downloadedFile.value?.exists() != true) {
             viewModel.clearDownloadedState()
         }
+        viewModel.refreshRemoteContentCache()
     }
 
     override fun onServiceStateChanged(service: io.github.libxposed.service.XposedService?) {
@@ -452,62 +465,6 @@ private fun UpdateCard(updateInfo: UpdateInfo?, onClick: () -> Unit) {
 }
 
 @Composable
-fun StatusCard(viewModel: MainViewModel) {
-    val isActive by viewModel.isModuleActive
-    val syncStatus by viewModel.syncStatus
-    // 状态色：Monet 开启时适配主题（激活=主题强调色，未激活=主题错误色）；
-    // 关闭 Monet 时保持原来的绿色/红色
-    val monet = ThemeState.monetEnabled
-    val bgColor: Color = when {
-        monet && isActive -> MiuixTheme.colorScheme.primary
-        monet -> MiuixTheme.colorScheme.error
-        isActive -> Color(0xFF4CAF50)
-        else -> Color(0xFFF44336)
-    }
-    val contentColor: Color = when {
-        monet -> if (isActive) MiuixTheme.colorScheme.onPrimary
-        else MiuixTheme.colorScheme.onError
-        else -> Color.White
-    }
-    val statusIcon = if (isActive) MiuixIcons.Ok else MiuixIcons.Info
-
-    Card(
-        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-        colors = CardColors(bgColor, contentColor)
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = statusIcon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(28.dp)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = stringResource(
-                        if (isActive) R.string.module_status_activated
-                        else R.string.module_status_not_activated
-                    ),
-                    color = contentColor,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.main_sync_status, stringResource(syncStatus)),
-                    color = contentColor.copy(alpha = 0.8f),
-                    fontSize = 14.sp
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun SyncControlsCard(viewModel: MainViewModel) {
     val isBusy by viewModel.isBusy
     val toast by viewModel.toast.collectAsState()
@@ -632,12 +589,30 @@ fun RemoteContentCard(viewModel: MainViewModel) {
                         }
                     }
 
-                    if (downloadedFile != null && (p.type == ClipboardContentType.Image || p.type == ClipboardContentType.File)) {
+                    if (downloadedFile != null && (p.type == ClipboardContentType.Image || p.type == ClipboardContentType.File ||
+                            p.type == ClipboardContentType.Group)) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
+                            Text(
+                                text = stringResource(R.string.action_copy),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.clickable {
+                                    val file = downloadedFile ?: return@clickable
+                                    runCatching {
+                                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                        val clip = android.content.ClipData.newUri(context.contentResolver, "SyncClipboard", uri)
+                                        checkNotNull(context.getSystemService(android.content.ClipboardManager::class.java)).setPrimaryClip(clip)
+                                    }.onFailure {
+                                        android.widget.Toast.makeText(context, "复制附件失败", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(20.dp))
                             Text(
                                 text = stringResource(R.string.action_view),
                                 fontSize = 14.sp,

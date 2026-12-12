@@ -2,7 +2,6 @@ package io.github.erenche.syncclipboard.app.transfer
 
 import android.content.Context
 import android.provider.MediaStore
-import io.github.erenche.syncclipboard.app.net.ServerApi
 import io.github.erenche.syncclipboard.common.Prefs
 import io.github.erenche.syncclipboard.common.model.ClipboardContentType
 import io.github.erenche.syncclipboard.common.model.HistoryItem
@@ -229,19 +228,10 @@ object HistoryTransferQueue {
 
             val source: File
             if (server.type == ServerType.syncclipboard) {
-                Logger.info(TAG, "downloading ${item.id} ($fileName) from server")
-                val api = ServerApi(server)
-                val downloaded = api.downloadHistoryData(
-                    type = item.type,
-                    hash = item.profileHash,
-                    destFile = tempFile,
-                    onProgress = { progress ->
-                        if (jobCtx.isActive) {
-                            updateTask(item.id) { it.copy(progress = progress) }
-                        }
-                    },
-                    isCancelled = { !jobCtx.isActive }
-                ) ?: throw IOException("Server returned an error")
+                Logger.info(TAG, "downloading ${item.id} from server")
+                val downloaded = downloadHistoryFile(ctx, config, item, tempFile) { progress ->
+                    if (jobCtx.isActive) updateTask(item.id) { it.copy(progress = progress) }
+                } ?: throw IOException("Server returned an error")
                 source = downloaded
             } else {
                 // WebDAV/S3：历史文件保存在本地，直接使用本地文件
@@ -256,7 +246,7 @@ object HistoryTransferQueue {
             if (source != tempFile) tempFile.delete() // 清理临时下载文件
             if (jobCtx.isActive) {
                 updateTask(item.id) { it.copy(state = TransferState.COMPLETED, progress = 1f) }
-                Logger.info(TAG, "completed ${item.id} ($fileName)")
+                Logger.info(TAG, "completed ${item.id}")
             }
         } catch (e: Exception) {
             // 任务协程被取消：标记为已取消而非失败
@@ -264,7 +254,7 @@ object HistoryTransferQueue {
                 updateTask(task.id) { it.copy(state = TransferState.CANCELLED) }
             } else {
                 updateTask(task.id) { it.copy(state = TransferState.FAILED, error = e.message) }
-                Logger.warn(TAG, "failed ${task.id}: ${e.message}")
+                Logger.warn(TAG, "failed ${task.id}: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
             }
         } finally {
             mutex.withLock { activeJobs.remove(task.id) }

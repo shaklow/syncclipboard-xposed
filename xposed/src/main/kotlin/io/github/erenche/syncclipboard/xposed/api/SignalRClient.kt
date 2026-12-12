@@ -1,7 +1,6 @@
 package io.github.erenche.syncclipboard.xposed.api
 
 import android.util.Base64
-import android.util.Log
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
@@ -54,7 +53,7 @@ internal class SignalRClient(
     private val username: String?,
     private val password: String?,
     private val hubPath: String = DEFAULT_HUB_PATH
-) : ClipboardPush {
+) {
     companion object {
         private const val TAG = "SignalRClient"
         private const val DEFAULT_HUB_PATH = "/SyncClipboardHub"
@@ -127,7 +126,7 @@ internal class SignalRClient(
                 header("User-Agent", "SyncClipboard-Android")
             }
             if (response.status.value !in 200..299) {
-                Log.w(TAG, "Negotiate failed: HTTP ${response.status.value}")
+                Logger.warn(TAG, "Negotiate failed: HTTP ${response.status.value}")
                 return null
             }
             val body = response.bodyAsText()
@@ -136,7 +135,6 @@ internal class SignalRClient(
             Logger.info(TAG, "Negotiate success")
             connectionId
         } catch (e: Exception) {
-            Log.w(TAG, "Negotiate error: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
             Logger.warn(TAG, "Negotiate error: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
             null
         }
@@ -153,7 +151,7 @@ internal class SignalRClient(
     }
 
     /** 启动 SignalR 连接（带自动重连） */
-    override fun start() {
+    fun start() {
         if (connectionJob?.isActive == true) {
             Logger.info(TAG, "start: already running")
             return
@@ -170,7 +168,6 @@ internal class SignalRClient(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.w(TAG, "Connection error: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
                     Logger.warn(TAG, "Connection error: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
                 }
                 // 连接断开，更新状态
@@ -182,7 +179,6 @@ internal class SignalRClient(
                     retryDelay = INITIAL_RECONNECT_DELAY_MS
                 }
                 // 指数退避重连
-                Log.w(TAG, "Reconnecting in ${retryDelay}ms...")
                 Logger.info(TAG, "Reconnecting in ${retryDelay}ms...")
                 delay(retryDelay)
                 retryDelay = (retryDelay * 2).coerceAtMost(MAX_RECONNECT_DELAY_MS)
@@ -192,7 +188,7 @@ internal class SignalRClient(
     }
 
     /** 停止连接 */
-    override fun stop() {
+    fun stop() {
         isStopped = true
         connectionJob?.cancel()
         connectionJob = null
@@ -201,7 +197,7 @@ internal class SignalRClient(
     }
 
     /** 释放资源 */
-    override fun dispose() {
+    fun dispose() {
         stop()
         scope.cancel()
         httpClient.close()
@@ -217,7 +213,6 @@ internal class SignalRClient(
             // negotiate 阶段（失败时降级为直连，兼容默认配置的服务器）
             val connectionId = negotiate()
             val urlWithId = buildWebSocketUrl(connectionId)
-            Log.w(TAG, "Connecting with negotiated identity")
             Logger.info(TAG, "Connecting with negotiated identity")
 
             try {
@@ -237,7 +232,6 @@ internal class SignalRClient(
             } catch (e: Exception) {
                 // 带 connectionId 的 WebSocket 升级失败（如反代返回 502/404），
                 // 降级为不带 id 的直连模式（部分服务器/反代不支持 id 参数路由）
-                Log.w(TAG, "WebSocket with connectionId failed: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}, falling back to direct connect")
                 Logger.warn(TAG, "WebSocket with id failed, falling back to direct: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
                 // 记住该路径不通，后续直连优先
                 preferDirect = true
@@ -246,7 +240,6 @@ internal class SignalRClient(
 
         // 直连：不带 connectionId（negotiate 失败或带 id 路径已确认不通）
         val urlDirect = buildWebSocketUrl(null)
-        Log.w(TAG, "Fallback connecting directly")
         Logger.info(TAG, "Fallback connecting directly")
         httpClient.webSocket(
             urlString = urlDirect,
@@ -308,7 +301,6 @@ internal class SignalRClient(
                             // 握手成功
                             handshakeConfirmed = true
                             updateConnectionState(true)
-                            Log.w(TAG, "Handshake confirmed, connection established")
                             Logger.info(TAG, "Handshake confirmed")
                             // 握手响应本身不包含 type，不继续处理
                             if (obj["type"] == null) continue
@@ -368,7 +360,6 @@ internal class SignalRClient(
                         ProfileDto.serializer(),
                         args.firstOrNull() ?: return
                     )
-                    Log.w(TAG, "Push received: RemoteProfileChanged, hash=${profile.hash}")
                     Logger.info(TAG, "RemoteProfileChanged: type=${profile.type}, hash=${profile.hash}")
                     onProfileChanged?.invoke(profile)
                 }
@@ -377,7 +368,6 @@ internal class SignalRClient(
                         HistoryRecordDto.serializer(),
                         args.firstOrNull() ?: return
                     )
-                    Log.w(TAG, "Push received: RemoteHistoryChanged, hash=${dto.hash}")
                     Logger.info(TAG, "RemoteHistoryChanged: hash=${dto.hash}, type=${dto.type}")
                     onHistoryChanged?.invoke(dto)
                 }

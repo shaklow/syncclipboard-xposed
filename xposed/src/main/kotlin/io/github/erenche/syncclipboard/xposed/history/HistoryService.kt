@@ -216,7 +216,7 @@ class HistoryService(context: Context, val serverKey: String) {
                 else HashUtils.sha256(content.text)
             }
         } catch (e: Exception) {
-            Logger.warn(TAG, "computeHashForContent: fallback to text hash: ${e.message}")
+            Logger.warn(TAG, "computeHashForContent: fallback to text hash: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
             HashUtils.sha256(content.text)
         }
     }
@@ -262,7 +262,7 @@ class HistoryService(context: Context, val serverKey: String) {
                 }
             }
         } catch (e: Exception) {
-            Logger.warn(TAG, "Failed to delete history file: $fileUri, ${e.message}")
+            Logger.warn(TAG, "Failed to delete history file: $fileUri, ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
         }
     }
 
@@ -533,6 +533,8 @@ class HistoryService(context: Context, val serverKey: String) {
     }
 
     /** 获取所有 NeedSync 状态的记录（用于推送元数据变更到服务器） */
+    fun pendingDeletes(): Int = dao.pendingDeletes()
+
     fun getNeedSyncItems(): List<HistoryItem> =
         dao.getNeedSyncItems().map { it.toModel() }
 
@@ -700,7 +702,7 @@ class HistoryService(context: Context, val serverKey: String) {
                         dao.softDeleteById(item.id)
                     }
                 } catch (ex: Exception) {
-                    Logger.warn(TAG, "enforceDiskLimit: failed to update ${e.file.name}: ${ex.message}")
+                    Logger.warn(TAG, "enforceDiskLimit: failed to update: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(ex)}")
                 }
             }
             // 删除前记录大小：file.delete() 后 length() 返回 0，total 将无法递减

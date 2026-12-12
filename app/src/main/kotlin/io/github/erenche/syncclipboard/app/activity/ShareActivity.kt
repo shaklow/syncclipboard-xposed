@@ -259,7 +259,7 @@ class ShareActivity : BaseActivity() {
             throw e
         } catch (e: Exception) {
             // 网络异常等：标记失败而非让协程崩溃
-            Logger.error(TAG, "uploadFile failed: ${e.message}", e)
+            Logger.error(TAG, "uploadFile failed", e)
             error = e.message
             false
         }
@@ -296,7 +296,7 @@ class ShareActivity : BaseActivity() {
                 .send()
             Logger.info(TAG, "notifyEngineRegistered name=${item.fileName}, size=${item.fileSize}")
         } catch (e: Exception) {
-            Logger.warn(TAG, "notifyEngineRegistered failed: ${e.message}")
+            Logger.warn(TAG, "notifyEngineRegistered failed: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
         }
     }
 
@@ -351,7 +351,7 @@ class ShareActivity : BaseActivity() {
             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
             ?: uri.lastPathSegment
     } catch (e: Exception) {
-        Logger.warn(TAG, "queryDisplayName failed: ${e.message}")
+        Logger.warn(TAG, "queryDisplayName failed: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
         uri.lastPathSegment
     }
 
@@ -373,7 +373,7 @@ class ShareActivity : BaseActivity() {
             } ?: return null
             dest
         } catch (e: Exception) {
-            Logger.error(TAG, "copyToCache failed: ${e.message}", e)
+            Logger.error(TAG, "copyToCache failed", e)
             null
         }
     }

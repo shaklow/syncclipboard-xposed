@@ -71,7 +71,7 @@ class ModuleEntry : XposedModule() {
     override fun onSystemServerStarting(param: XposedModuleInterface.SystemServerStartingParam) {
         systemServerProcess = true
         runCatching { SystemLocalNetworkHooker.install(this, param.classLoader) }
-            .onFailure { Logger.warn(TAG, "SystemUI local-network hook unavailable: ${it.message}") }
+            .onFailure { Logger.warn(TAG, "SystemUI local-network hook unavailable: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(it)}") }
         Logger.info(TAG, "onSystemServerStarting: installing NMS notification hook")
         // 钩住 NotificationManagerService 截获所有通知，验证码自动上传不再依赖 App 进程存活
         try {

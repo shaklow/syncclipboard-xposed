@@ -19,7 +19,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.net.URI
+import io.github.erenche.syncclipboard.common.model.s3Address
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,15 +55,6 @@ class S3Client(
         /** 使用未签名 payload，避免大文件双重读取，与 C# DisablePayloadSigning 一致 */
         private const val UNSIGNED_PAYLOAD = "UNSIGNED-PAYLOAD"
     }
-
-    /** 解析 endpoint 为 scheme://host[:port] */
-    private val baseEndpoint: URI = URI(
-        (serviceUrl?.trimEnd('/').takeIf { !it.isNullOrBlank() }
-            ?: "https://s3.$region.amazonaws.com")
-    )
-
-    /** 是否为自定义端点（非 AWS 默认 S3） */
-    private val isCustomEndpoint: Boolean = !serviceUrl.isNullOrBlank()
 
     private val client = androidHttpClient()
 
@@ -101,43 +92,11 @@ class S3Client(
     private suspend fun sendSignedRequest(
         method: HttpMethod,
         objectKey: String,
-        queryString: String = "",
         body: Any? = null,
         contentType: String? = null
     ): HttpResponse {
-        // 构建完整对象 key（含 prefix）
-        val fullKey = buildObjectKey(objectKey)
-        // 编码路径（逐段编码，保留 /）
-        val encodedKey = encodeS3Key(fullKey)
-
-        // 构建请求 URL 和签名用的 host/path
-        val scheme = baseEndpoint.scheme
-        val host = baseEndpoint.host
-        val port = baseEndpoint.port
-        val portSuffix = if (port > 0) ":$port" else ""
-
-        val pathStyle = forcePathStyle || isCustomEndpoint
-
-        // canonicalPath: 签名用的路径（path style 含 bucketName，virtual hosted 不含）
-        val canonicalPath = if (pathStyle) {
-            "/$bucketName/$encodedKey"
-        } else {
-            "/$encodedKey"
-        }
-
-        // host header: virtual hosted style 包含 bucketName
-        val hostHeader = if (pathStyle) {
-            "$host$portSuffix"
-        } else {
-            "$bucketName.$host$portSuffix"
-        }
-
-        // 请求 URL
-        val url = if (pathStyle) {
-            "$scheme://$host$portSuffix/$bucketName/$encodedKey"
-        } else {
-            "$scheme://$bucketName.$host$portSuffix/$encodedKey"
-        } + if (queryString.isNotBlank()) "?$queryString" else ""
+        val (hostHeader, canonicalPath, canonicalQueryString, url) =
+            s3Address(serviceUrl, region, bucketName, objectPrefix, forcePathStyle, objectKey)
 
         // 时间戳
         val now = Date()
@@ -158,11 +117,6 @@ class S3Client(
         val canonicalHeaders = headers.entries.sortedBy { it.key }
             .joinToString("") { "${it.key}:${it.value.trim()}\n" }
         val signedHeaders = headers.keys.sorted().joinToString(";")
-
-        // 规范化查询字符串（按参数名排序）
-        val canonicalQueryString = if (queryString.isBlank()) "" else {
-            queryString.split("&").filter { it.isNotBlank() }.sorted().joinToString("&")
-        }
 
         // Canonical Request
         val canonicalRequest = buildString {
@@ -208,50 +162,19 @@ class S3Client(
         }
     }
 
-    /**
-     * S3 对象 key 的 URL 编码：逐段编码，保留 /。
-     * 与 AWS SDK 的 UriEncode 一致。
-     */
-    private fun encodeS3Key(key: String): String {
-        if (key.isEmpty()) return ""
-        return key.split("/").joinToString("/") { segment ->
-            java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
-        }
-    }
-
-    /**
-     * 构建完整对象 key（含 prefix）。
-     * 与 C# S3Adapter.BuildObjectKey 一致：prefix/relativePath
-     */
-    private fun buildObjectKey(relativePath: String): String {
-        val normalizedPath = relativePath.replace('\\', '/').trim('/')
-        val normalizedPrefix = (objectPrefix ?: "").replace('\\', '/').trim('/')
-        return when {
-            normalizedPrefix.isEmpty() -> normalizedPath
-            normalizedPath.isEmpty() -> normalizedPrefix
-            else -> "$normalizedPrefix/$normalizedPath"
-        }
-    }
-
     // ─── SyncClipboardApi 实现 ───────────────────────────────
 
     override suspend fun getClipboard(): ProfileDto? {
-        return try {
-            val response = sendSignedRequest(HttpMethod.Get, CLIPBOARD_KEY)
-            if (response.status.value == 404) {
-                Logger.info(TAG, "Clipboard object not found (404), returning null")
-                return null
-            }
-            if (!response.status.isSuccess()) {
-                Logger.warn(TAG, "getClipboard: S3 returned ${response.status.value}")
-                return null
-            }
-            val body = response.bodyAsText()
-            json.decodeFromString(ProfileDto.serializer(), body)
-        } catch (e: Exception) {
-            Logger.warn(TAG, "Failed to get clipboard from S3")
-            null
+        val response = sendSignedRequest(HttpMethod.Get, CLIPBOARD_KEY)
+        if (response.status.value == 404) {
+            Logger.debug(TAG, "Clipboard object not found (404), returning null")
+            return null
         }
+        if (!response.status.isSuccess()) {
+            throw java.io.IOException("HTTP ${response.status.value}")
+        }
+        val body = response.bodyAsText()
+        return json.decodeFromString(ProfileDto.serializer(), body)
     }
 
     override suspend fun putClipboard(profile: ProfileDto) {
@@ -331,14 +254,7 @@ class S3Client(
      * 与 C# S3Adapter.TestConnectionAsync 一致。
      */
     override suspend fun testConnection() {
-        val prefix = buildObjectKey("") + "/"
-        val encodedPrefix = java.net.URLEncoder.encode(prefix, "UTF-8").replace("+", "%20")
-        val queryString = "list-type=2&prefix=$encodedPrefix&max-keys=1"
-        val response = sendSignedRequest(
-            method = HttpMethod.Get,
-            objectKey = "",
-            queryString = queryString
-        )
+        val response = sendSignedRequest(HttpMethod.Get, "")
         if (!response.status.isSuccess()) {
             runCatching { response.bodyAsText() }
             throw IllegalStateException("S3 test connection failed: HTTP ${response.status.value}")

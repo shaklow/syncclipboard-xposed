@@ -115,6 +115,9 @@ interface HistoryItemDao {
     @Query("SELECT * FROM history_items WHERE syncStatus = 'NeedSync'")
     fun getNeedSyncItems(): List<HistoryItemEntity>
 
+    @Query("SELECT COUNT(*) FROM history_items WHERE syncStatus = 'NeedSync' AND isDeleted = 1")
+    fun pendingDeletes(): Int
+
     /** LocalOnly 且未删除的记录（用于上传到服务器） */
     @Query("SELECT * FROM history_items WHERE syncStatus = 'LocalOnly' AND isDeleted = 0")
     fun getLocalOnlyActive(): List<HistoryItemEntity>
