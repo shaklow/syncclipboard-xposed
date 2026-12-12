@@ -10,7 +10,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import io.github.erenche.syncclipboard.app.R
+import io.github.erenche.syncclipboard.common.model.SyncOverview
 import io.github.erenche.syncclipboard.app.SyncClipboardApp
 import io.github.erenche.syncclipboard.app.net.ServerApi
 import io.github.erenche.syncclipboard.bridge.BridgeKeys
@@ -42,8 +42,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val isModuleActive = mutableStateOf(false)
 
-    private val _syncStatus = mutableStateOf(R.string.sync_status_checking)
-    val syncStatus: State<Int> = _syncStatus
+    val overview = mutableStateOf<SyncOverview?>(null)
+    val statusChecked = mutableStateOf(false)
+    val legacyEngine = mutableStateOf(false)
+    private var statusRequest = 0L
 
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
@@ -62,6 +64,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** 已下载文件的 profile hash 缓存，避免重复下载同一内容 */
     @Volatile
     private var downloadedHash: String? = null
+    private var previewJob: kotlinx.coroutines.Job? = null
 
     /** 是否正在加载远程内容 */
     private val _isLoadingRemote = mutableStateOf(false)
@@ -160,27 +163,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshStatus() {
+        val request = ++statusRequest
         viewModelScope.launch {
-            try {
-                val bundle = SyncClipboardBridge.with(app)
-                    .to("com.android.systemui")
-                    .key(BridgeKeys.GET_SYNC_STATUS)
-                    .await()
-                val running = bundle.getBoolean("running", false)
-                val pollingActive = bundle.getBoolean("pollingActive", false)
-                val connected = bundle.getBoolean("connected", false)
-                val signalRConnected = bundle.getBoolean("signalRConnected", false)
-                // 状态判定的关键：pollingActive 表示"有拉取循环在跑"，
-                // 还需 combined 连接状态真实可达（最近一次 fetch 成功或 SignalR 在连），
-                // 否则网络断开但退避重试期间会误显示"同步中"
-                _syncStatus.value = when {
-                    !running -> R.string.sync_status_stopped
-                    pollingActive && (connected || signalRConnected) -> R.string.sync_status_running
-                    else -> R.string.sync_status_stopped
-                }
-            } catch (e: Exception) {
-                _syncStatus.value = R.string.sync_status_unavailable
+            val bundle = runCatching {
+                SyncClipboardBridge.with(app).to("com.android.systemui")
+                    .key(BridgeKeys.GET_SYNC_STATUS).await(timeout = 3000)
+            }.getOrNull()
+            if (request != statusRequest) return@launch
+            legacyEngine.value = bundle?.containsKey("running") == true && !bundle.containsKey("overview")
+            overview.value = bundle?.getString("overview")?.let {
+                runCatching { Json.decodeFromString(SyncOverview.serializer(), it) }.getOrNull()
             }
+            statusChecked.value = true
         }
     }
 
@@ -250,45 +244,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _remoteProfile.value = profile
 
-        // 文件类内容：app 自行下载到自己的 cacheDir（不依赖 SystemUI 私有目录）
-        // 引擎返回的 filePath 仅作 fallback（SystemUI 进程的文件 app 读不了，通常为 null）
-        val engineFilePath = bundle.getString("filePath")
-        if (profile != null && profile.hasData && !profile.dataName.isNullOrBlank() &&
-            (profile.type == ClipboardContentType.Image || profile.type == ClipboardContentType.File)) {
-            val hash = profile.hash
-            // hash 未变化且已有下载文件：复用缓存，不重复下载
-            if (hash != null && hash == downloadedHash && _downloadedFile.value?.exists() == true) {
-                return
+        previewJob?.cancel()
+        if (profile == null || !profile.hasData || profile.dataName.isNullOrBlank() ||
+            profile.type == ClipboardContentType.Text) {
+            clearDownloadedState()
+            return
+        }
+        if (profile.hash != null && profile.hash == downloadedHash && _downloadedFile.value?.isFile == true) return
+        clearDownloadedState()
+        val engineReady = !bundle.getString("filePath").isNullOrBlank()
+        previewJob = viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) { downloadRemoteFile(profile, engineReady) }
+            if (file != null && _remoteProfile.value == profile) {
+                _downloadedFile.value = file
+                downloadedHash = profile.hash
             }
-            // 先尝试引擎下载的文件（仅同 UID 场景可用，通常读不了）
-            val engineFile = engineFilePath?.let { File(it) }?.takeIf { it.exists() }
-            if (engineFile != null) {
-                _downloadedFile.value = engineFile
-                downloadedHash = hash
-                return
-            }
-            // app 自行下载到 cacheDir
-            viewModelScope.launch {
-                val downloaded = withContext(Dispatchers.IO) {
-                    downloadRemoteFile(profile)
-                }
-                if (downloaded != null) {
-                    _downloadedFile.value = downloaded
-                    downloadedHash = hash
-                } else {
-                    _downloadedFile.value = null
-                    downloadedHash = null
-                }
-            }
-        } else {
-            _downloadedFile.value = null
-            downloadedHash = null
         }
     }
 
     /** 通过 ServerApi 下载远程文件到 app cacheDir，按 hash 缓存文件名。
      *  优先从引擎下载目录获取（引擎已下载过则免走网络），未命中再走网络。 */
-    private suspend fun downloadRemoteFile(profile: ProfileDto): File? {
+    private suspend fun downloadRemoteFile(profile: ProfileDto, engineReady: Boolean): File? {
         return try {
             val config = io.github.erenche.syncclipboard.common.Prefs.loadConfig(app)
             val server = config.servers.getOrNull(config.activeServerIndex)
@@ -296,20 +272,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 Logger.warn("MainViewModel", "downloadRemoteFile: no active server (servers=${config.servers.size}, activeIdx=${config.activeServerIndex})")
                 return null
             }
-            Logger.info("MainViewModel", "downloadRemoteFile: type=${server.type}, url=${server.url}, dataName=${profile.dataName}")
-            val safeName = (profile.dataName ?: "remote").replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val hashPart = profile.hash?.take(16) ?: "nohash"
-            val destFile = File(app.cacheDir, "remote_${hashPart}_$safeName")
-            // 已存在且非空：复用缓存文件
-            if (destFile.exists() && destFile.length() > 0) {
-                Logger.info("MainViewModel", "Reusing cached remote file: ${destFile.name}")
-                return destFile
-            }
-            // 引擎已下载过该文件：通过 FD 流式拷贝到本地，省一次网络下载（任意大小）
-            if (copyEngineDownloadedFile(profile.dataName!!, destFile)) {
-                Logger.info("MainViewModel", "Reused engine-downloaded file: ${destFile.name}, size=${destFile.length()}")
-                return destFile
-            }
+            val name = requireNotNull(profile.dataName)
+            require(name.isNotBlank() && name != "." && name != ".." && '/' !in name && '\\' !in name)
+            val key = io.github.erenche.syncclipboard.common.util.HashUtils.sha256("${profile.type}|${profile.hash}|$name")
+            val directory = File(app.cacheDir, "clipboard-preview/$key")
+            check(directory.isDirectory || directory.mkdirs())
+            val destFile = File(directory, name)
+            if (profile.hash != null && destFile.isFile && destFile.length() > 0 &&
+                (profile.type == ClipboardContentType.Group || profile.size == null || profile.size == destFile.length())) return destFile
+            if (engineReady && copyEngineDownloadedFile(profile, destFile)) return destFile
+            // The engine sends a second notification once the verified attachment is available.
+            if (config.useRootNetworkModule && config.enableBackgroundDownload && config.enableAutoSync &&
+                (profile.size ?: 0L) <= config.autoDownloadMaxSize) return null
             val api = ServerApi(server)
             val result = when (server.type) {
                 ServerType.s3 -> api.downloadFileS3(profile.dataName!!, destFile)
@@ -324,18 +298,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Logger.error("MainViewModel", "downloadRemoteFile error: ${e.message}", e)
+            Logger.error("MainViewModel", "downloadRemoteFile error", e)
             null
         }
     }
 
     /** 通过引擎返回的 FD 流式拷贝已下载文件到 [destFile]，未命中或失败返回 false */
-    private suspend fun copyEngineDownloadedFile(fileName: String, destFile: File): Boolean {
+    private suspend fun copyEngineDownloadedFile(profile: ProfileDto, destFile: File): Boolean {
         return try {
             val bundle = SyncClipboardBridge.with(app)
                 .to("com.android.systemui")
                 .key(BridgeKeys.GET_DOWNLOADED_FILE)
-                .payload(android.os.Bundle().apply { putString("fileName", fileName) })
+                .payload(android.os.Bundle().apply {
+                    putString("fileName", profile.dataName)
+                    putString("hash", profile.hash)
+                })
                 .await(timeout = 4000)
             val pfd = if (android.os.Build.VERSION.SDK_INT >= 33) {
                 bundle.getParcelable("pfd", android.os.ParcelFileDescriptor::class.java)
@@ -346,17 +323,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 // AutoCloseInputStream 关闭时同步释放 FD
                 android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
-                    java.io.FileOutputStream(destFile).use { output -> input.copyTo(output) }
+                    val tmp = File.createTempFile("preview-", ".part", destFile.parentFile)
+                    try {
+                        val bytes = tmp.outputStream().use { output -> input.copyTo(output) }
+                        check(bytes == bundle.getLong("size", -1L))
+                        java.nio.file.Files.move(tmp.toPath(), destFile.toPath(),
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    } finally {
+                        tmp.delete()
+                    }
                 }
                 true
             } catch (e: Exception) {
-                destFile.delete() // 清理半截文件，防止缓存误复用
+
                 false
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Logger.debug("MainViewModel", "copyEngineDownloadedFile miss: ${e.message}")
+            Logger.debug("MainViewModel", "copyEngineDownloadedFile miss: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
             false
         }
     }

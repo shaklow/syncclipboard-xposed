@@ -84,7 +84,7 @@ object SystemLocalNetworkHooker {
                 }
                 chain.proceed()
             }
-        }.onFailure { Logger.warn(TAG, "Service-loader hook unavailable: ${it.message}") }
+        }.onFailure { Logger.warn(TAG, "Service-loader hook unavailable: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(it)}") }
         // 热重载时服务已创建，直接查找现有实例。
         discoverLiveService(0)
         Logger.info(TAG, "Installed Android 17 SystemUI local-network permission hook")
@@ -131,7 +131,7 @@ object SystemLocalNetworkHooker {
                     if (writer.chunk) interceptChunkWrite(chain, writer) else interceptTrafficWrite(chain, writer)
                 }
                 Logger.info(TAG, "Hooked ${writer.method.name}, layout=${if (writer.chunk) "uid-chunk" else "appId-traffic"}, localBit=${writer.localBit}")
-            }.onFailure { Logger.warn(TAG, "Cannot hook ${writer.method.name}: ${it.message}") }
+            }.onFailure { Logger.warn(TAG, "Cannot hook ${writer.method.name}: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(it)}") }
         }
         if (available.isEmpty()) Logger.warn(TAG, "No supported local-network permission writer; ROM adapter required")
         bpfClass.declaredConstructors.forEach { constructor ->
@@ -223,7 +223,7 @@ object SystemLocalNetworkHooker {
         runCatching { write(writer, adjusted, target) }
             .onSuccess { logGrant(writer, target, original, adjusted) }
             .onFailure {
-                Logger.warn(TAG, "LAN supplement failed; restoring target's original mask: ${it.message}")
+                Logger.warn(TAG, "LAN supplement failed; restoring target's original mask: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(it)}")
                 write(writer, original, target)
             }
         return result
@@ -239,7 +239,7 @@ object SystemLocalNetworkHooker {
         }
         if (receiver != null || systemUiUid < 0) return
         runCatching { settingStore.load() }
-            .onFailure { Logger.warn(TAG, "Cannot load LAN setting; override disabled: ${it.message}") }
+            .onFailure { Logger.warn(TAG, "Cannot load LAN setting; override disabled: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(it)}") }
         runCatching {
             val r = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context, intent: Intent) {
@@ -249,7 +249,7 @@ object SystemLocalNetworkHooker {
                     if (update) {
                         val requested = intent.getBooleanExtra(LocalNetworkAccessBridge.EXTRA_ENABLED, false)
                         runCatching { settingStore.update(requested) }
-                            .onFailure { Logger.warn(TAG, "Cannot persist LAN setting: ${it.message}") }
+                            .onFailure { Logger.warn(TAG, "Cannot persist LAN setting: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(it)}") }
                         Logger.info(TAG, "SystemUI uid=$systemUiUid LAN override enabled=$enabled")
                         loggedGrant = false
                     }
@@ -263,7 +263,7 @@ object SystemLocalNetworkHooker {
                 SyncClipboardBridge.PERMISSION_BRIDGE, callbacks, Context.RECEIVER_EXPORTED)
             receiver = r
             Logger.info(TAG, "Resolved SystemUI uid=$systemUiUid, enabled=$enabled")
-        }.onFailure { Logger.warn(TAG, "LAN setting receiver not ready: ${it.message}") }
+        }.onFailure { Logger.warn(TAG, "LAN setting receiver not ready: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(it)}") }
     }
 
     private fun scheduleRefresh(callback: IBridgeCallback? = null, refresh: Boolean = true) {
@@ -295,7 +295,7 @@ object SystemLocalNetworkHooker {
             } else {
                 Logger.info(TAG, "LAN permission refreshed: id=$target, original=$original, effective=$actual, enabled=$enabled")
             }
-        }.onFailure { Logger.warn(TAG, "Could not refresh LAN permission: ${it.cause?.message ?: it.message}") }
+        }.onFailure { Logger.warn(TAG, "Could not refresh LAN permission: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(it)}") }
     }
 
     private fun permissionStatus(): Bundle = Bundle().apply {
@@ -356,7 +356,7 @@ object SystemLocalNetworkHooker {
                     Logger.warn(TAG, "LAN permission verification failed: id=$target, expected=$adjusted, actual=$actual")
                 }
             }
-            .onFailure { Logger.warn(TAG, "LAN permission submitted; readback unavailable: ${it.cause?.message ?: it.message}") }
+            .onFailure { Logger.warn(TAG, "LAN permission submitted; readback unavailable: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(it)}") }
     }
 
     private fun discoverLiveService(attempt: Int) {
@@ -386,7 +386,7 @@ object SystemLocalNetworkHooker {
                         scheduleRefresh()
                     }
                 }
-            }.onFailure { Logger.warn(TAG, "Connectivity discovery: ${it.message}") }
+            }.onFailure { Logger.warn(TAG, "Connectivity discovery: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(it)}") }
             if (backend == null && attempt < 5) discoverLiveService(attempt + 1)
             else if (backend == null) Logger.warn(TAG, "Connectivity BPF backend not found; reboot and check system_server scope")
         }, if (attempt == 0) 1_000L else 5_000L)

@@ -523,6 +523,15 @@ private fun CompatibilitySettingsCard(context: android.content.Context) {
     }
 
     Card(modifier = Modifier.fillMaxWidth()) {
+        SwitchPreference(
+            checked = config.useRootNetworkModule,
+            title = stringResource(R.string.setting_root_network),
+            summary = stringResource(R.string.setting_root_network_summary),
+            onCheckedChange = { enabled ->
+                val updated = Prefs.loadConfig(context).copy(useRootNetworkModule = enabled)
+                if (ConfigSyncCoordinator.save(context, updated)) config = updated
+            }
+        )
         // 保留设置入口，低版本显示关闭状态并禁止操作。
         SwitchPreference(
             checked = localNetworkSupported && config.enableSystemUiLocalNetworkAccess,

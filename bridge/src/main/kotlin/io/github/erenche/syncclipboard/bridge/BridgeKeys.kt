@@ -132,5 +132,8 @@ object BridgeKeys {
 
     /** 查询引擎已下载的文件（避免 app 重复走网络下载）。
      *  payload: fileName；返回 bytes（byte[]，≤2MB）+ size，无则空 Bundle */
+    /** Open a history attachment through the active Root connection, returning a read-only FD. */
+    const val GET_HISTORY_ATTACHMENT = "get_history_attachment"
+
     const val GET_DOWNLOADED_FILE = "get_downloaded_file"
 }

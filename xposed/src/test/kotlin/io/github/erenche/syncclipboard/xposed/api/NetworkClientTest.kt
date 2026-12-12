@@ -1,5 +1,7 @@
 package io.github.erenche.syncclipboard.xposed.api
 
+import io.github.erenche.syncclipboard.common.model.ClipboardContentType
+import io.github.erenche.syncclipboard.common.model.HistoryRecordUpdateDto
 import io.github.erenche.syncclipboard.common.util.Logger
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -49,6 +51,53 @@ class NetworkClientTest {
             assertEquals(1, records.size)
             assertEquals("abc", records.first().hash)
             assertEquals("hello", records.first().text)
+        }
+    }
+
+    private suspend fun patch(status: HttpStatusCode, body: String) =
+        SyncClipboardHttpClient("https://example.test", httpClient = http(status, body)).use {
+            it.updateHistoryRecord(ClipboardContentType.Text, "abc",
+                HistoryRecordUpdateDto(isDelete = true, version = 4, pinned = false))
+        }
+
+    @Test fun patchAcceptsOfficialCompactSuccessAndConflict() = runBlocking {
+        val body = """{"tags":[],"title":null,"isDelete":true,"version":5,"pinned":true,"starred":false,"lastAccessed":"2026-12-10T00:00:00Z"}"""
+        for (status in listOf(HttpStatusCode.OK, HttpStatusCode.Conflict)) {
+            val result = checkNotNull(patch(status, body))
+            assertEquals("abc", result.hash)
+            assertEquals(ClipboardContentType.Text, result.type)
+            assertEquals(5, result.version)
+            assertEquals(true, result.isDeleted)
+            assertEquals(true, result.pinned)
+            assertEquals(false, result.starred)
+            assertEquals("2026-12-10T00:00:00Z", result.lastAccessed)
+        }
+    }
+
+    @Test fun patchKeepsFullRecordAndEmptySuccessSemantics() = runBlocking {
+        val full = """{"hash":"abc","type":"Text","text":"note","isDeleted":true,"version":6}"""
+        for (status in listOf(HttpStatusCode.OK, HttpStatusCode.Conflict)) {
+            assertEquals("note", patch(status, full)?.text)
+        }
+        for (status in listOf(HttpStatusCode.OK, HttpStatusCode.NoContent)) {
+            val result = checkNotNull(patch(status, ""))
+            assertEquals(4, result.version)
+            assertEquals(true, result.isDeleted)
+        }
+        assertNull(patch(HttpStatusCode.NotFound, ""))
+    }
+
+    @Test fun patchDoesNotAcknowledgeFailureOrMalformedPayload() = runBlocking {
+        for ((status, body) in listOf(HttpStatusCode.Conflict to "", HttpStatusCode.OK to "{}",
+            HttpStatusCode.OK to """{"message":"error"}""", HttpStatusCode.OK to "invalid",
+            HttpStatusCode.InternalServerError to "")) {
+            assertTrue(runCatching { patch(status, body) }.isFailure)
+        }
+        val offline = HttpClient(MockEngine { throw java.net.SocketTimeoutException() })
+        SyncClipboardHttpClient("https://example.test", httpClient = offline).use {
+            assertTrue(runCatching {
+                it.updateHistoryRecord(ClipboardContentType.Text, "abc", HistoryRecordUpdateDto(isDelete = true))
+            }.isFailure)
         }
     }
 

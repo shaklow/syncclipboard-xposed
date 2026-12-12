@@ -66,6 +66,7 @@
     <string name="server_bucket">存储桶名称</string>
     <string name="server_prefix">对象前缀</string>
     <string name="server_path_style">路径风格寻址</string>
+    <string name="server_path_style_hint">腾讯云 COS 请填写不含桶名的区域端点并关闭此项。仅在服务要求将桶名放入路径时开启。</string>
     <string name="server_add">添加服务器</string>
     <string name="server_edit">编辑服务器</string>
     <string name="server_delete">删除服务器</string>
@@ -75,6 +76,7 @@
     <string name="server_test_timeout">连接测试超时</string>
     <string name="server_test_engine_unavailable">未响应，请检查模块作用域并重启 SystemUI</string>
     <string name="server_test_process_results">App：%1$s\nSystemUI：%2$s</string>
+    <string name="server_test_root_process_results">App：%1$s\nRoot 联网模块：%2$s</string>
     <string name="server_updated">服务器已更新</string>
     <string name="server_added">服务器已添加</string>
     <string name="server_test_fail">连接失败</string>
@@ -150,6 +152,8 @@
     <!-- 兼容性设置 -->
     <string name="setting_compatibility_settings">兼容性设置</string>
     <string name="setting_systemui_local_network">SystemUI 局域网访问兼容</string>
+    <string name="setting_root_network">使用 Root 联网模块</string>
+    <string name="setting_root_network_summary">需安装 KernelSU / Magisk 联网模块。支持 SyncClipboard Server、WebDAV、S3 的文本、图片和文件同步。SyncClipboard Server 可使用 SignalR 推送。</string>
     <string name="setting_systemui_local_network_summary">允许 SystemUI 在 Android 17 及以上连接局域网服务器，独立于自动同步开关。安装后需启用 Android 系统作用域并重启设备，影响整个 SystemUI UID。</string>
     <string name="setting_systemui_local_network_unsupported_summary">仅支持 Android 17（API 37）及以上，当前系统无法启用。</string>
 

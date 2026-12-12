@@ -60,9 +60,9 @@ import android.graphics.BitmapFactory
 import io.github.erenche.syncclipboard.app.R
 import io.github.erenche.syncclipboard.app.compose.AppToolBarListContainer
 import io.github.erenche.syncclipboard.app.compose.NavigationBackIcon
-import io.github.erenche.syncclipboard.app.net.ServerApi
 import io.github.erenche.syncclipboard.app.transfer.HistoryTransferQueue
 import io.github.erenche.syncclipboard.app.transfer.TransferState
+import io.github.erenche.syncclipboard.app.transfer.downloadHistoryFile
 import io.github.erenche.syncclipboard.bridge.BridgeKeys
 import io.github.erenche.syncclipboard.bridge.BridgeSecurity
 import io.github.erenche.syncclipboard.bridge.SyncClipboardBridge
@@ -255,9 +255,9 @@ fun HistoryScreen(
                     // 同步在后台进行，等待 EVENT_HISTORY_SYNC_COMPLETED 广播
                     Toast.makeText(context, "正在从服务器同步...", Toast.LENGTH_SHORT).show()
                     // refreshing 保持 true，由广播接收器收到完成后置 false；
-                    // 兜底：广播丢失/同步超时时 15s 后强制停止转圈
+                    // 首次全量同步可能需要多页，等待完成广播
                     scope.launch {
-                        delay(15000)
+                        delay(180_000)
                         refreshing = false
                     }
                 }
@@ -1017,16 +1017,10 @@ private fun HistoryItemRow(
                     previewFile = cached
                 } else {
                     val config = Prefs.loadConfig(context)
-                    val server = config.servers.getOrNull(config.activeServerIndex)
-                    if (server != null) {
-                        val api = ServerApi(server)
-                        val downloaded = withContext(Dispatchers.IO) {
-                            api.downloadHistoryData(item.type, item.profileHash, destFile)
-                        }
-                        if (downloaded != null) {
-                            HistoryActivity.previewCache[item.id] = downloaded
-                            previewFile = downloaded
-                        }
+                    val downloaded = downloadHistoryFile(context, config, item, destFile)
+                    if (downloaded != null) {
+                        HistoryActivity.previewCache[item.id] = downloaded
+                        previewFile = downloaded
                     }
                 }
             } catch (_: Exception) {

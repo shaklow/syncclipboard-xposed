@@ -32,7 +32,7 @@ object GeneralHooker : PackageHooker() {
             Logger.info(TAG, "App created: ${app.packageName}")
 
             // 仅在 SystemUI 中初始化 SyncEngine
-            if (app.packageName == PackageNames.SYSTEM_UI) {
+            if (app.packageName == PackageNames.SYSTEM_UI && Application.getProcessName() == PackageNames.SYSTEM_UI) {
                 initializeEngine(app)
             }
         }
@@ -52,7 +52,7 @@ object GeneralHooker : PackageHooker() {
             Logger.warn(TAG, "onHotReloaded: Application not available yet")
             return
         }
-        if (app.packageName == PackageNames.SYSTEM_UI) {
+        if (app.packageName == PackageNames.SYSTEM_UI && Application.getProcessName() == PackageNames.SYSTEM_UI) {
             initializeEngine(app)
         }
     }
@@ -71,7 +71,7 @@ object GeneralHooker : PackageHooker() {
         val at = Class.forName("android.app.ActivityThread")
         at.getDeclaredMethod("currentApplication").invoke(null) as? Application
     } catch (e: Throwable) {
-        Logger.warn(TAG, "currentApplication failed: ${e.message}")
+        Logger.warn(TAG, "currentApplication failed: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
         null
     }
 
@@ -87,7 +87,7 @@ object GeneralHooker : PackageHooker() {
             }
             Logger.info(TAG, "Cleartext traffic policy hooked (HTTP allowed)")
         } catch (e: Throwable) {
-            Logger.warn(TAG, "Failed to hook NetworkSecurityPolicy: ${e.message}")
+            Logger.warn(TAG, "Failed to hook NetworkSecurityPolicy: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
         }
     }
 }

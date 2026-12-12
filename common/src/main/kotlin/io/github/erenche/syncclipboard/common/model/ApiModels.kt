@@ -18,7 +18,9 @@ data class ProfileDto(
     /** 数据文件名 */
     val dataName: String? = null,
     /** 文件大小（字节） */
-    val size: Long? = null
+    val size: Long? = null,
+    /** SHA-256 of the transmitted bytes, when supplied by the server. */
+    val transferDataHash: String? = null
 )
 
 /**
@@ -42,9 +44,11 @@ data class ServerConfig(
     val bucketName: String? = null,
     /** S3 对象 key 前缀（仅 S3 类型） */
     val objectPrefix: String? = null,
-    /** S3 是否使用路径风格寻址（仅 S3 类型） */
-    val forcePathStyle: Boolean = false
-)
+    /** null 表示旧版本未保存该选项。新建 S3 配置显式写入 false 或 true。 */
+    val forcePathStyle: Boolean? = null
+) {
+    val usePathStyle: Boolean get() = forcePathStyle ?: (type == ServerType.s3 && url.isNotBlank())
+}
 
 /**
  * 服务器信息

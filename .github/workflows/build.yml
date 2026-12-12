@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, root-module ]
   workflow_dispatch:
     inputs:
       build_type:
@@ -32,21 +32,25 @@ jobs:
           distribution: temurin
 
       - name: Restore signing keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          mkdir -p ~/.android
-          echo "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" | base64 -d > ~/.android/debug.keystore
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          else
+            echo "The build will generate a debug keystore."
+          fi
 
       - name: Install Android SDK platform 37
         run: |
-          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          if [ -d "$ANDROID_SDK_ROOT/platforms/android-37" ]; then
-            echo "android-37 already installed"
-          else
-            echo "y" | $SDKMANAGER --channel=3 "platforms;android-37" || \
-            echo "y" | $SDKMANAGER "platforms;android-37" || \
-            echo "::warning::android-37 not installable via sdkmanager, relying on pre-installed"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$SDKMANAGER" --licenses > /dev/null
+          if [ ! -d "$ANDROID_HOME/platforms/android-37" ] && [ ! -d "$ANDROID_HOME/platforms/android-37.0" ]; then
+            "$SDKMANAGER" --channel=3 "platforms;android-37" || \
+              "$SDKMANAGER" --channel=3 "platforms;android-37.0"
           fi
-          echo "y" | $SDKMANAGER "build-tools;35.0.0"
+          "$SDKMANAGER" "build-tools;36.1.0"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -98,4 +102,41 @@ jobs:
         with:
           name: syncclipboard-xposed-apks-release
           path: shell/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+  build-root-module:
+    if: github.ref_name == 'root-module' || github.ref_name == 'main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Test the root network daemon
+        working-directory: root-module/daemon
+        run: go test -race ./...
+
+      - name: Test module hot updates
+        run: bash root-module/test-hot-update.sh
+
+      - name: Install Android NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "ndk;28.2.13676358"
+
+      - name: Build and verify the module ZIP
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash root-module/build.sh
+          unzip -t root-module/build/syncclipboard-root-network.zip
+
+      - name: Upload the Root module
+        uses: actions/upload-artifact@v4
+        with:
+          name: syncclipboard-root-network
+          path: root-module/build/syncclipboard-root-network.zip
           if-no-files-found: error

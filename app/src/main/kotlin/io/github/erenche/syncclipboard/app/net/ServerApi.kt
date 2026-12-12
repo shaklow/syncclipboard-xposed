@@ -9,7 +9,7 @@ import io.github.erenche.syncclipboard.common.util.Logger
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.net.HttpURLConnection
-import java.net.URI
+import io.github.erenche.syncclipboard.common.model.s3Address
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -62,7 +62,7 @@ class ServerApi(private val server: ServerConfig) {
                 json.decodeFromString(ProfileDto.serializer(), body)
             } else null
         } catch (e: Exception) {
-            Logger.error(TAG, "getClipboard failed: ${e.message}", e)
+            Logger.error(TAG, "getClipboard failed", e)
             null
         }
     }
@@ -85,48 +85,25 @@ class ServerApi(private val server: ServerConfig) {
                 null
             }
         } catch (e: Exception) {
-            Logger.error(TAG, "downloadFile failed: ${e.message}", e)
+            Logger.error(TAG, "downloadFile failed", e)
             null
         }
     }
 
     /**
      * 下载 S3 文件到指定路径（SigV4 签名，与引擎 S3Client 逻辑一致）。
-     * 对象 key 为 {objectPrefix}/file/{fileName}；配置了 URL 即视为自定义端点 -> path style。
+     * 对象 key 为 {objectPrefix}/file/{fileName}，寻址和签名路径与同步引擎共用。
      */
     fun downloadFileS3(fileName: String, destFile: File): File? {
         return try {
-            val region = server.region ?: "us-east-1"
+            val region = server.region?.trim().orEmpty().ifEmpty { "us-east-1" }
             val bucket = server.bucketName ?: return null
             val accessKey = server.username ?: return null
             val secretKey = server.password ?: return null
 
-            val baseUrl = server.url.trimEnd('/')
-            // URL 为空时使用 AWS 默认 endpoint + virtual-hosted 寻址（与引擎 S3Client 一致）
-            val isCustomEndpoint = baseUrl.isNotBlank()
-            val endpoint = URI(baseUrl.ifBlank { "https://s3.$region.amazonaws.com" })
-            val scheme = endpoint.scheme
-            val host = endpoint.host
-            val port = endpoint.port
-            val portSuffix = if (port > 0) ":$port" else ""
-
-            // 与引擎一致：配置了 URL 即视为自定义端点 -> path style 寻址
-            val pathStyle = server.forcePathStyle || isCustomEndpoint
-
-            val prefix = (server.objectPrefix ?: "").replace('\\', '/').trim('/')
-            val relative = "file/$fileName"
-            val fullKey = if (prefix.isEmpty()) relative else "$prefix/$relative"
-            val encodedKey = fullKey.split("/").joinToString("/") { seg ->
-                URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
-            }
-
-            val canonicalPath = if (pathStyle) "/$bucket/$encodedKey" else "/$encodedKey"
-            val hostHeader = if (pathStyle) "$host$portSuffix" else "$bucket.$host$portSuffix"
-            val url = if (pathStyle) {
-                "$scheme://$host$portSuffix/$bucket/$encodedKey"
-            } else {
-                "$scheme://$bucket.$host$portSuffix/$encodedKey"
-            }
+            val (hostHeader, canonicalPath, _, url) = s3Address(
+                server.url, region, bucket, server.objectPrefix, server.usePathStyle, "file/$fileName"
+            )
 
             // ─── SigV4 签名（GET、UNSIGNED-PAYLOAD） ───
             val now = Date()
@@ -181,11 +158,11 @@ class ServerApi(private val server: ServerConfig) {
                 }
                 destFile
             } else {
-                Logger.error(TAG, "downloadFileS3 failed: HTTP ${conn.responseCode} for key=$fullKey")
+                Logger.error(TAG, "downloadFileS3 failed: HTTP ${conn.responseCode}")
                 null
             }
         } catch (e: Exception) {
-            Logger.error(TAG, "downloadFileS3 failed: ${e.message}", e)
+            Logger.error(TAG, "downloadFileS3 failed", e)
             null
         }
     }
@@ -263,7 +240,7 @@ class ServerApi(private val server: ServerConfig) {
                 null
             }
         } catch (e: Exception) {
-            Logger.error(TAG, "downloadHistoryData failed: ${e.message}", e)
+            Logger.error(TAG, "downloadHistoryData failed", e)
             null
         }
     }

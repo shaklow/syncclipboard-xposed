@@ -39,6 +39,13 @@ class ClientUpdatePolicyTest {
         }
     }
 
+    @Test fun switchingRootNetworkRebuildsBothClientsWithoutChangingServerIdentity() {
+        val changed = config.copy(useRootNetworkModule = true)
+        assertTrue(ClientUpdatePolicy.httpChanged(config, changed))
+        assertTrue(ClientUpdatePolicy.signalRChanged(config, changed))
+        assertEquals(config.serverStorageKey(), changed.serverStorageKey())
+    }
+
     @Test fun renamingDoesNotReconnect() {
         assertFalse(ClientUpdatePolicy.httpChanged(config, config.copy(servers = listOf(server.copy(name = "renamed")))))
     }

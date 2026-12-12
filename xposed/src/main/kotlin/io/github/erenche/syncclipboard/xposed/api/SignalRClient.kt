@@ -1,9 +1,6 @@
 package io.github.erenche.syncclipboard.xposed.api
 
 import android.util.Base64
-import android.util.Log
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
@@ -51,7 +48,7 @@ import kotlinx.serialization.json.put
  *
  * 仅支持 SyncClipboard 官方服务器模式，WebDAV/S3 不创建此客户端。
  */
-class SignalRClient(
+internal class SignalRClient(
     private val baseUrl: String,
     private val username: String?,
     private val password: String?,
@@ -94,7 +91,7 @@ class SignalRClient(
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val httpClient = HttpClient(OkHttp) {
+    private val httpClient = androidHttpClient {
         install(WebSockets)
     }
 
@@ -129,7 +126,7 @@ class SignalRClient(
                 header("User-Agent", "SyncClipboard-Android")
             }
             if (response.status.value !in 200..299) {
-                Log.w(TAG, "Negotiate failed: HTTP ${response.status.value}")
+                Logger.warn(TAG, "Negotiate failed: HTTP ${response.status.value}")
                 return null
             }
             val body = response.bodyAsText()
@@ -138,7 +135,6 @@ class SignalRClient(
             Logger.info(TAG, "Negotiate success")
             connectionId
         } catch (e: Exception) {
-            Log.w(TAG, "Negotiate error: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
             Logger.warn(TAG, "Negotiate error: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
             null
         }
@@ -172,7 +168,6 @@ class SignalRClient(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.w(TAG, "Connection error: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
                     Logger.warn(TAG, "Connection error: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
                 }
                 // 连接断开，更新状态
@@ -184,7 +179,6 @@ class SignalRClient(
                     retryDelay = INITIAL_RECONNECT_DELAY_MS
                 }
                 // 指数退避重连
-                Log.w(TAG, "Reconnecting in ${retryDelay}ms...")
                 Logger.info(TAG, "Reconnecting in ${retryDelay}ms...")
                 delay(retryDelay)
                 retryDelay = (retryDelay * 2).coerceAtMost(MAX_RECONNECT_DELAY_MS)
@@ -219,7 +213,6 @@ class SignalRClient(
             // negotiate 阶段（失败时降级为直连，兼容默认配置的服务器）
             val connectionId = negotiate()
             val urlWithId = buildWebSocketUrl(connectionId)
-            Log.w(TAG, "Connecting with negotiated identity")
             Logger.info(TAG, "Connecting with negotiated identity")
 
             try {
@@ -239,7 +232,6 @@ class SignalRClient(
             } catch (e: Exception) {
                 // 带 connectionId 的 WebSocket 升级失败（如反代返回 502/404），
                 // 降级为不带 id 的直连模式（部分服务器/反代不支持 id 参数路由）
-                Log.w(TAG, "WebSocket with connectionId failed: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}, falling back to direct connect")
                 Logger.warn(TAG, "WebSocket with id failed, falling back to direct: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
                 // 记住该路径不通，后续直连优先
                 preferDirect = true
@@ -248,7 +240,6 @@ class SignalRClient(
 
         // 直连：不带 connectionId（negotiate 失败或带 id 路径已确认不通）
         val urlDirect = buildWebSocketUrl(null)
-        Log.w(TAG, "Fallback connecting directly")
         Logger.info(TAG, "Fallback connecting directly")
         httpClient.webSocket(
             urlString = urlDirect,
@@ -310,7 +301,6 @@ class SignalRClient(
                             // 握手成功
                             handshakeConfirmed = true
                             updateConnectionState(true)
-                            Log.w(TAG, "Handshake confirmed, connection established")
                             Logger.info(TAG, "Handshake confirmed")
                             // 握手响应本身不包含 type，不继续处理
                             if (obj["type"] == null) continue
@@ -370,7 +360,6 @@ class SignalRClient(
                         ProfileDto.serializer(),
                         args.firstOrNull() ?: return
                     )
-                    Log.w(TAG, "Push received: RemoteProfileChanged, hash=${profile.hash}")
                     Logger.info(TAG, "RemoteProfileChanged: type=${profile.type}, hash=${profile.hash}")
                     onProfileChanged?.invoke(profile)
                 }
@@ -379,7 +368,6 @@ class SignalRClient(
                         HistoryRecordDto.serializer(),
                         args.firstOrNull() ?: return
                     )
-                    Log.w(TAG, "Push received: RemoteHistoryChanged, hash=${dto.hash}")
                     Logger.info(TAG, "RemoteHistoryChanged: hash=${dto.hash}, type=${dto.type}")
                     onHistoryChanged?.invoke(dto)
                 }

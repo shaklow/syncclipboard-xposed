@@ -10,7 +10,6 @@ import io.github.erenche.syncclipboard.common.model.ProfileDto
 import io.github.erenche.syncclipboard.common.util.HashUtils
 import io.github.erenche.syncclipboard.common.util.Logger
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -57,7 +56,7 @@ class WebDAVClient(
         private const val DATA_DIR = "file"
     }
 
-    private val client = httpClient ?: HttpClient(OkHttp) {
+    private val client = httpClient ?: androidHttpClient {
         install(ContentNegotiation) {
             json(Json {
                 ignoreUnknownKeys = true
@@ -72,27 +71,19 @@ class WebDAVClient(
     }
 
     override suspend fun getClipboard(): ProfileDto? {
-        return try {
-            val response = client.get("$baseUrl/$CLIPBOARD_FILE") {
-                header(HttpHeaders.Authorization, buildAuthHeader())
-            }
-            // 404 = 文件尚未创建（首次使用），返回 null
-            if (response.status.value == 404) {
-                Logger.info(TAG, "Clipboard file not found (404), returning null")
-                return null
-            }
-            if (!response.status.isSuccess()) {
-                Logger.warn(TAG, "getClipboard: server returned ${response.status.value}")
-                return null
-            }
-            val responseText = response.bodyAsText()
-            Json.decodeFromString<ProfileDto>(responseText)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Logger.warn(TAG, "Failed to get clipboard from WebDAV")
-            null
+        val response = client.get("$baseUrl/$CLIPBOARD_FILE") {
+            header(HttpHeaders.Authorization, buildAuthHeader())
         }
+        // 404 = 文件尚未创建（首次使用），返回 null
+        if (response.status.value == 404) {
+            Logger.debug(TAG, "Clipboard file not found (404), returning null")
+            return null
+        }
+        if (!response.status.isSuccess()) {
+            throw java.io.IOException("HTTP ${response.status.value}")
+        }
+        val responseText = response.bodyAsText()
+        return Json.decodeFromString<ProfileDto>(responseText)
     }
 
     override suspend fun putClipboard(profile: ProfileDto) {

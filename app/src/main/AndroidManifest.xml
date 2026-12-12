@@ -102,6 +102,13 @@
             android:label="@string/about_open_source_licenses" />
 
         <provider
+            android:name=".ClipboardTransferProvider"
+            android:authorities="${applicationId}.clipboard-transfer"
+            android:exported="true"
+            android:readPermission="android.permission.STATUS_BAR_SERVICE"
+            android:writePermission="android.permission.STATUS_BAR_SERVICE" />
+
+        <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
             android:exported="false"

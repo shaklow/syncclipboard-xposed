@@ -69,7 +69,7 @@ class AutoSyncTileService : TileService() {
         try {
             if (!io.github.erenche.syncclipboard.app.ConfigSyncCoordinator.save(this, newConfig)) return
         } catch (e: Exception) {
-            Logger.warn(TAG, "Failed to apply config: ${e.message}")
+            Logger.warn(TAG, "Failed to apply config: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
         }
 
         val tile = qsTile
