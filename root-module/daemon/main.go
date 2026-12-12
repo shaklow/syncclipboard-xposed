@@ -52,6 +52,7 @@ type profile struct {
 }
 
 type request struct {
+	Session       int64           `json:"session"`
 	AfterEvent    int64           `json:"afterEvent"`
 	Engine        *engineSettings `json:"engine"`
 	EngineKey     string          `json:"engineKey"`
@@ -103,7 +104,8 @@ func main() {
 	if state == "" {
 		state = "/data/adb/.syncclipboard_root_network"
 	}
-	engine := &syncDaemon{client: client, queue: filepath.Join(state, "queue")}
+	engine := &syncDaemon{client: client, changed: make(chan struct{}, 1), queue: filepath.Join(state, "queue")}
+	go runEndpoint("syncclipboard-root-events-v1", engine.serveChanges)
 	go runEndpoint(fileRendezvous, func(conn net.Conn) { serveFilesWithEngine(conn, client, engine) })
 	go runEndpoint("syncclipboard-root-engine-v1", func(conn net.Conn) { serveWithEngine(conn, client, engine) })
 	go runEndpoint(pushRendezvous, func(conn net.Conn) { servePush(conn, client) })
@@ -223,6 +225,8 @@ func serveWithEngine(conn net.Conn, client *http.Client, engine *syncDaemon) {
 		}
 		var reply response
 		switch {
+		case engine != nil && req.Operation == "engineState":
+			reply = engine.readState(req)
 		case engine != nil && req.Operation == "engineSync":
 			reply = engine.configure(req)
 		case engine != nil && req.Operation == "engineQueue":

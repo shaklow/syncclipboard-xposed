@@ -23,6 +23,7 @@ const maxQueuedItems = 20
 var engineKeyPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type engineSettings struct {
+	History  bool  `json:"history"`
 	Enabled  bool  `json:"enabled"`
 	Upload   bool  `json:"upload"`
 	Push     bool  `json:"push"`
@@ -30,6 +31,8 @@ type engineSettings struct {
 }
 
 type engineStatus struct {
+	Session        int64         `json:"session,omitempty"`
+	Watch          bool          `json:"watch,omitempty"`
 	Version        string        `json:"version"`
 	Pending        int           `json:"pending"`
 	Failure        string        `json:"failure,omitempty"`
@@ -44,6 +47,7 @@ type engineStatus struct {
 }
 
 type syncDaemon struct {
+	changed   chan struct{}
 	client    *http.Client
 	queue     string // Private root storage. The queue contains content and server keys, never credentials.
 	mu        sync.Mutex
@@ -86,7 +90,12 @@ func (d *syncDaemon) configure(req request) response {
 		key: req.EngineKey, target: req.Server, settings: *req.Engine, cancel: cancel,
 		fetch: make(chan struct{}, 1), upload: make(chan struct{}, 1),
 	}
+	state.status.Session = time.Now().UnixNano()
+	initial := state.status
 	d.active = state
+	if state.settings.History && state.target.Type == "syncclipboard" {
+		go d.scheduleHistory(ctx, state, 15*time.Minute)
+	}
 	go d.poll(ctx, state)
 	if state.settings.Upload {
 		go d.flush(ctx, state)
@@ -95,7 +104,7 @@ func (d *syncDaemon) configure(req request) response {
 		go d.push(ctx, state)
 	}
 	d.mu.Unlock()
-	return d.report(req.EngineKey, engineStatus{}, req.AfterEvent)
+	return d.report(req.EngineKey, initial, req.AfterEvent)
 }
 
 func (d *syncDaemon) snapshot(state *activeSync) engineStatus {
@@ -108,7 +117,11 @@ func (d *syncDaemon) update(state *activeSync, update func(*engineStatus)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.active == state {
+		before := state.status
 		update(&state.status)
+		if d.changed != nil && !reflect.DeepEqual(before, state.status) {
+			wake(d.changed)
+		}
 	}
 }
 
@@ -275,6 +288,7 @@ func (d *syncDaemon) enqueue(req request, file io.Reader) error {
 	d.mu.Lock()
 	if d.active != nil && d.active.key == req.EngineKey {
 		wake(d.active.upload)
+		wake(d.changed)
 	}
 	d.mu.Unlock()
 	return nil
@@ -347,7 +361,9 @@ func (d *syncDaemon) flushNext(ctx context.Context, state *activeSync) error {
 		if err := d.publish(ctx, state, &p, path); err != nil {
 			return err
 		}
-		return os.RemoveAll(path)
+		err = os.RemoveAll(path)
+		wake(d.changed)
+		return err
 	}
 	return os.ErrNotExist
 }

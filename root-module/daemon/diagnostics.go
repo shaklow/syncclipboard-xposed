@@ -70,6 +70,7 @@ func (s *engineStatus) event(action, failure string) {
 
 func (d *syncDaemon) report(key string, s engineStatus, after int64) response {
 	s.Version = moduleVersion
+	s.Watch = d.changed != nil
 	for len(s.Events) > 0 && s.Events[0].ID <= after {
 		s.Events = s.Events[1:]
 	}

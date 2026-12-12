@@ -15,6 +15,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -36,7 +39,8 @@ import kotlin.coroutines.coroutineContext
 /** Root and SystemUI authenticate the peer UID before sending any data. */
 internal class RootNetworkTransport(
     private val context: Context,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val onChange: () -> Unit
 ) : Closeable {
     private val metadata = Lane("network", 12_000)
     private val files = Lane("files", 25_000)
@@ -165,19 +169,83 @@ internal class RootNetworkTransport(
     }
 
     private var afterEvent = 0L
+    private data class Applied(val server: ServerConfig, val key: String, val settings: RootEngineSettings, val session: Long)
+    private var applied: Applied? = null
+    private var events: Endpoint? = null
+    private var watcher: Job? = null
+    @Volatile var watching = false
+        private set
 
+    // Independent from the command lane: a waiting subscriber never blocks pause or uploads.
+    @Synchronized
+    private fun startWatcher() {
+        if (closed || watcher?.isActive == true) return
+        val listener = try {
+            Endpoint(context, scope, "events", 45_000)
+        } catch (_: Exception) {
+            return // Keep short polling if the ROM rejects this socket.
+        }
+        events = listener
+        watcher = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                var current: LocalSocket? = null
+                try {
+                    val socket = listener.connection()
+                    current = socket
+                    val wire = Wire(socket)
+                    while (isActive) {
+                        when (wire.response().event) {
+                            "changed" -> {
+                                watching = true
+                                onChange()
+                            }
+                            "alive" -> Unit
+                            else -> throw IOException("Unknown Root event")
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The next command will resubmit configuration if the helper restarted.
+                } finally {
+                    current?.let(listener::disconnect)
+                    val lost = watching
+                    watching = false
+                    if (lost && isActive) onChange()
+                }
+                delay(500)
+            }
+        }
+    }
+
+    // Serialized by SyncEngine.rootConfiguration. Cache only a successfully applied session.
     suspend fun configure(
         server: ServerConfig, key: String, settings: RootEngineSettings, isOpen: () -> Boolean
-    ): RootEngineStatus = engine.exchange(
-        Request("engineSync", server.toTarget(), engineKey = key, engine = settings, afterEvent = afterEvent), isOpen
-    ) {
-        val state = it.response().checked().engine ?: throw IOException("Missing Root sync state")
+    ): RootEngineStatus {
+        val cached = applied?.takeIf { it.key == key && it.settings == settings && it.server == server }
+        applied = null
+        val request = Request("engineSync", if (settings.enabled) server.toTarget() else null,
+            engineKey = key, engine = settings, afterEvent = afterEvent)
+        val state = engine.exchange(
+            if (cached == null) request else Request("engineState", null, engineKey = key,
+                session = cached.session, afterEvent = afterEvent), isOpen
+        ) { wire ->
+            var result = wire.response()
+            if (cached != null && result.event == "configure") {
+                if (!isOpen()) throw RootNetworkException("Clipboard server changed")
+                wire.request(request)
+                result = wire.response()
+            }
+            result.checked().engine ?: throw IOException("Missing Root sync state")
+        }
+        if (state.watch) startWatcher()
+        if (state.session != 0L && settings.enabled) applied = Applied(server, key, settings, state.session)
         for (event in state.events) {
             if (event.id <= afterEvent) continue
             io.github.erenche.syncclipboard.common.util.Logger.root(event.at, event.action, event.failure)
             afterEvent = event.id
         }
-        state
+        return state
     }
 
     suspend fun enqueue(server: ServerConfig, key: String, profile: ProfileDto, isOpen: () -> Boolean) {
@@ -189,6 +257,8 @@ internal class RootNetworkTransport(
     @Synchronized
     override fun close() {
         closed = true
+        watcher?.cancel()
+        events?.close()
         metadata.endpoint?.close()
         files.endpoint?.close()
         engine.endpoint?.close()
@@ -242,12 +312,13 @@ internal class RootNetworkTransport(
 
     @Serializable
     private data class Request(
-        val operation: String, val server: Target, val profile: ProfileDto? = null, val media: Boolean = false,
+        val operation: String, val server: Target?, val profile: ProfileDto? = null, val media: Boolean = false,
         val extended: Boolean = false,
         val fileName: String? = null, val size: Long? = null, val maxSize: Long? = null,
         val historyId: String? = null, val page: Int = 0, val modifiedAfter: String? = null,
         val types: Int = 0, val payload: JsonElement? = null, val dataHash: String? = null,
-        val engineKey: String? = null, val engine: RootEngineSettings? = null, val afterEvent: Long = 0
+        val engineKey: String? = null, val engine: RootEngineSettings? = null, val afterEvent: Long = 0,
+        val session: Long = 0
     )
 
     @Serializable
@@ -374,10 +445,11 @@ internal class RootNetworkTransport(
 }
 
 @Serializable
-internal data class RootEngineSettings(val enabled: Boolean, val upload: Boolean, val push: Boolean, val interval: Long)
+internal data class RootEngineSettings(val enabled: Boolean, val upload: Boolean, val push: Boolean, val interval: Long, val history: Boolean = false)
 
 @Serializable
 internal data class RootEngineStatus(
+    val watch: Boolean = false, val session: Long = 0,
     val version: String? = null, val pending: Int? = null, val uploadedAt: Long = 0,
     val uploadedHash: String? = null, val failure: String? = null, val uploadFailure: String? = null,
     val events: List<RootEvent> = emptyList(),

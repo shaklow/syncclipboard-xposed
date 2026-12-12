@@ -381,7 +381,9 @@ class SyncEngine private constructor() {
                             notifySyncStateChanged()
                         }
                     }
-                    withTimeoutOrNull(1_000) { pollWake.receive() }
+                    // Old modules, interrupted subscriptions and failed IPC keep the short retry.
+                    val subscribed = rootStatus?.watch == true && rootNetworkTransport?.watching == true
+                    withTimeoutOrNull(if (subscribed) 30_000L else 1_000L) { pollWake.receive() }
                     continue
                 }
                 val shouldPoll = config.enableAutoSync &&
@@ -479,7 +481,8 @@ class SyncEngine private constructor() {
             reevaluatePowerSaveState()
             val enabled = isRunning && !rootConfigSuspended && config.enableAutoSync && !powerPauseApplied &&
                 !isPowerSaveModeBlocked() && !isScreenOffBlocked()
-            val settings = RootEngineSettings(enabled, config.enableBackgroundUpload, config.enableSignalRPush, pollingIntervalMs())
+            val settings = RootEngineSettings(enabled, config.enableBackgroundUpload, config.enableSignalRPush, pollingIntervalMs(),
+                history = config.enableHistorySync)
             val state = client.configure(session.serverKey, settings)
             rootDaemonApplied = enabled
             session to state
@@ -487,6 +490,7 @@ class SyncEngine private constructor() {
         if (session !== sessionFor() || !config.useRootNetworkModule) return
         if (rootReady != true) Logger.info(TAG, "Root IPC connected")
         rootReady = true
+        if (rootStatus?.session != state.session) rootHistoryGeneration = -1L
         rootStatus = state
         serverError = state.failure?.let(SafeDiagnostics::category)
         if (state.uploadedAt > uploadedAt) {
@@ -510,7 +514,7 @@ class SyncEngine private constructor() {
             appContext?.let { flushUploadQueue(it) }
             val sinceHistory = android.os.SystemClock.elapsedRealtime() - lastHistorySyncAt
             if (config.enableHistorySync && config.activeServer()?.type == ServerType.syncclipboard &&
-                (rootHistoryGeneration != state.historyChanged || sinceHistory >= historySyncIntervalSignalRMs)) {
+                (rootHistoryGeneration != state.historyChanged || (!state.watch && sinceHistory >= historySyncIntervalSignalRMs))) {
                 rootHistoryGeneration = state.historyChanged
                 lastHistorySyncAt = android.os.SystemClock.elapsedRealtime()
                 scope.launch { syncHistory() }
@@ -589,7 +593,10 @@ class SyncEngine private constructor() {
 
     /** 息屏：延迟 [AppConfig.screenOffDisconnectDelaySec] 秒后仍息屏则断开 SignalR */
     private fun onScreenOff() {
-        if (config.stopPollingOnScreenOff) historyDeletes.update(null)
+        if (config.stopPollingOnScreenOff) {
+            historyDeletes.update(null)
+            if (config.useRootNetworkModule) pollWake.trySend(Unit)
+        }
         val delaySec = config.screenOffDisconnectDelaySec
         if (delaySec <= 0 || !isSignalRDisconnectEnabled()) return
         if (screenOffDisconnectJob?.isActive == true) return
@@ -607,6 +614,7 @@ class SyncEngine private constructor() {
 
     /** 亮屏：取消延迟断开任务，恢复 SignalR 并补拉一次 */
     private fun onScreenOn() {
+        if (config.useRootNetworkModule) pollWake.trySend(Unit)
         flushPendingHistoryDeletes()
         screenOffDisconnectJob?.cancel()
         screenOffDisconnectJob = null
@@ -653,6 +661,7 @@ class SyncEngine private constructor() {
         val paused = screenOffPaused || batterySaverPaused || mobileDataPaused
         if (paused && !powerPauseApplied) {
             powerPauseApplied = true
+            if (config.useRootNetworkModule) pollWake.trySend(Unit)
             historyDeletes.update(null)
             signalRClient?.stop()
             if (isPollingActive) {
@@ -737,7 +746,10 @@ class SyncEngine private constructor() {
             Logger.info(TAG, "Network changed: isWifi=$isWifi, mobileDataPaused=$mobileDataPaused")
             applyPowerPause()
         }
-        if (availabilityChanged) flushPendingHistoryDeletes()
+        if (availabilityChanged) {
+            if (config.useRootNetworkModule) pollWake.trySend(Unit)
+            flushPendingHistoryDeletes()
+        }
     }
 
     // ─── 卸载自清理 ─────────────────────────────────────────────
@@ -1166,9 +1178,8 @@ class SyncEngine private constructor() {
             if (!newConfig.enableAutoSync || (oldConfig.enableBackgroundDownload && !newConfig.enableBackgroundDownload)) {
                 rootDownload?.second?.cancel()
             }
-            if (signalRChanged || oldConfig.enableBackgroundDownload != newConfig.enableBackgroundDownload) {
-                pollWake.trySend(Unit)
-            }
+            // A settings change must apply immediately even while the event stream is idle.
+            pollWake.trySend(Unit)
         }
         Logger.info(TAG, "Config changed, httpRebuilt=$httpChanged, pushRebuilt=$signalRChanged, autoSync=${newConfig.enableAutoSync}")
     }
@@ -2513,7 +2524,7 @@ class SyncEngine private constructor() {
         rootDownload?.second?.cancel()
         rootDownload = null
         val transport = if (config.useRootNetworkModule) {
-            rootNetworkTransport ?: appContext?.let { RootNetworkTransport(it, scope) }
+            rootNetworkTransport ?: appContext?.let { RootNetworkTransport(it, scope) { pollWake.trySend(Unit) } }
         } else {
             rootNetworkTransport?.close()
             null
