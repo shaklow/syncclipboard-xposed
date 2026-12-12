@@ -105,7 +105,7 @@ jobs:
           if-no-files-found: error
 
   build-root-module:
-    if: github.ref_name == 'root-module'
+    if: github.ref_name == 'root-module' || github.ref_name == 'main'
     runs-on: ubuntu-latest
 
     steps:

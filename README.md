@@ -2,9 +2,9 @@
 
 **简体中文** | [English](README_EN.md)
 
-一个 LSposed/Xposed 模块，通过 [SyncClipboard Server](https://github.com/Jeric-X/SyncClipboard)、WebDAV 或 S3 兼容存储在设备间同步剪贴板。
+一个 LSPosed/Xposed 模块，通过 [SyncClipboard Server](https://github.com/Jeric-X/SyncClipboard)、WebDAV 或 S3 兼容存储在设备间同步剪贴板。
 
-> 免 Root：模块注入 `com.android.systemui` 获取系统级剪贴板访问权限，仅需激活 LSPosed。
+> 两种模式都需要 LSPosed 提供剪贴板访问能力。普通模式无需额外安装 Root 联网模块。
 
 ## 功能
 
@@ -14,7 +14,7 @@
 - **验证码提取** —— 短信与通知验证码自动提取上传（可选）
 - **快捷磁贴** —— 一键开关自动同步，长按进入应用
 - **多后端** —— SyncClipboard 服务器（SignalR 推送）、WebDAV、S3 兼容存储
-- **省电策略** —— 退避重试（30s→5min）、息屏/省电/移动网络断开、失败自动停止
+- **省电策略** —— 退避重试，可按息屏、省电模式或移动网络状态暂停同步
 - **MIUIX 主题** —— 底栏导航、液态玻璃、Monet 动态配色（种子色/风格/规格）
 - **热重载** —— LSPosed API 102：更新模块无需重启 SystemUI
 
@@ -28,11 +28,16 @@
 
 为 **`com.android.systemui`** 启用本模块。
 
-SystemUI 联网受限的 Root 设备可测试 [KernelSU / Magisk 联网模块](root-module/README.md)，由开机启动的助手连接 SyncClipboard Server、WebDAV 或 S3，同步文本、图片和单文件。SyncClipboard Server 可使用 SignalR 推送。
+## 选择同步方式
 
-## 架构
+- **普通模式**由 SystemUI 运行同步引擎和网络客户端。
+- **Root 联网模式**适用于限制 SystemUI 联网的设备。请安装同一次构建的 APK 和 [KernelSU / Magisk 模块](root-module/README.md)，启动守护进程后，在「设置 → 兼容性设置」中开启「使用 Root 联网模块」。守护进程负责轮询、SignalR 和上传队列，SystemUI 仍负责剪贴板、设备状态和本地历史库。
 
-同步引擎（`SyncEngine`）运行在 `com.android.systemui` 进程，通过系统 `ClipboardManager` 监听全局剪贴板变化；配套 App 经 `SyncClipboardBridge`（广播 IPC）与引擎通信。分享上传与预览下载由 App 进程直接执行，引擎维护历史库与远端内容。
+SyncClipboard Server 支持实时推送和历史同步，兼容服务端 v3.3.5 的历史更新响应。WebDAV 和 S3 使用轮询。腾讯云 COS 请选择 S3，填写不含桶名的区域端点和带 APPID 的桶名，关闭「路径风格寻址」。旧配置保留原有行为，请编辑并检查开关后再测试。
+
+## 查看同步状态
+
+点击首页「详情」查看 Root 版本、服务器连接、SignalR、历史同步和待处理数量。日志页支持按来源、级别和功能筛选。查看正常同步事件时请选择 Info 或 Debug 采集级别，分享导出文件前请检查内容。
 
 ## 构建
 
@@ -44,6 +49,8 @@ gradlew.bat shell:assembleRelease # Windows
 ```
 
 > 发布版使用 Android 调试密钥签名（侧载用）；自定义密钥库见 `shell/build.gradle.kts`。
+
+推送到 `main` 或 `root-module` 后，[Build APK](https://github.com/shaklow/syncclipboard-xposed/actions/workflows/build.yml) 会同时生成 APK 和模块 ZIP。手动构建模块请参考[模块构建说明](root-module/README.md)。
 
 ## 许可证
 

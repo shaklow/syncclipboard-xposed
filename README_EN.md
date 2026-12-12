@@ -2,9 +2,9 @@
 
 [**简体中文**](README.md) | **English**
 
-An LSposed/Xposed module that syncs clipboard content between devices via [SyncClipboard Server](https://github.com/Jeric-X/SyncClipboard), WebDAV, or S3-compatible storage.
+An LSPosed/Xposed module that syncs clipboard content between devices via [SyncClipboard Server](https://github.com/Jeric-X/SyncClipboard), WebDAV, or S3-compatible storage.
 
-> No root required: the module injects into `com.android.systemui` for system-level clipboard access. Just activate it in LSPosed.
+> Both modes require LSPosed for clipboard access. The optional KernelSU or Magisk module handles background networking on devices that restrict SystemUI network access.
 
 ## Features
 
@@ -14,7 +14,7 @@ An LSposed/Xposed module that syncs clipboard content between devices via [SyncC
 - **Verification codes** — auto-extract and upload SMS / notification codes (optional)
 - **Quick settings tile** — one-tap toggle for auto sync, long-press to open the app
 - **Multiple backends** — SyncClipboard server (SignalR push), WebDAV, S3-compatible
-- **Battery friendly** — backoff retries (30s→5min), disconnect on screen-off / battery saver / mobile data, auto stop after failures
+- **Battery friendly** — retry backoff and optional pauses for screen off, battery saver or mobile data
 - **MIUIX theme** — bottom bar navigation, liquid glass, Monet dynamic colors (seed color / style / spec)
 - **Hot reload** — LSPosed API 102: update the module without restarting SystemUI
 
@@ -28,9 +28,14 @@ An LSposed/Xposed module that syncs clipboard content between devices via [SyncC
 
 Enable this module for **`com.android.systemui`**.
 
-## Architecture
+## Choose a sync mode
 
-The sync engine (`SyncEngine`) runs inside the `com.android.systemui` process and listens to global clipboard changes via the system `ClipboardManager`; the companion app talks to it through `SyncClipboardBridge` (broadcast IPC). Share uploads and preview downloads are performed directly by the app process, while the engine maintains the history database and remote content.
+- **Standard** runs the sync engine and its network client in SystemUI.
+- **Root networking** uses the [KernelSU or Magisk module](root-module/README.md). Install the APK and ZIP from the same build, start the daemon, then enable Root networking in the app’s compatibility settings. SystemUI still handles clipboard access, device state and local history. The daemon handles polling, SignalR and queued uploads.
+
+SyncClipboard Server supports SignalR and history sync, including updates from server v3.3.5. WebDAV and S3 use polling. For Tencent COS, enter the regional endpoint without the bucket name, specify the bucket including its APPID, and turn off **Force Path Style**. Check this switch on existing configurations before testing.
+
+Expand the home status card to check the daemon version, server, SignalR, history and pending operations. Filter logs by source, severity or feature. Success events require Info or Debug logging. Review exports before sharing.
 
 ## Build
 
@@ -42,6 +47,8 @@ gradlew.bat shell:assembleRelease # Windows
 ```
 
 > Release builds are signed with the standard Android debug key (for sideloading); use a custom keystore by editing `shell/build.gradle.kts`.
+
+[Build APK](https://github.com/shaklow/syncclipboard-xposed/actions/workflows/build.yml) publishes APKs and the module ZIP for pushes to `main` and `root-module`. See the [module build instructions](root-module/README.md).
 
 ## License
 
