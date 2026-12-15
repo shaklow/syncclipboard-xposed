@@ -174,12 +174,12 @@ private fun restartSystemUI(context: Context) {
 }
 
 /** 底栏导航 tab 定义 */
-private data class BottomTab(
+internal data class BottomTab(
     val labelRes: Int,
     val icon: ImageVector,
 )
 
-private val bottomTabs = listOf(
+internal val bottomTabs = listOf(
     BottomTab(R.string.nav_home, Icons.Rounded.Home),
     BottomTab(R.string.nav_history, Icons.Rounded.History),
     BottomTab(R.string.nav_server, Icons.Rounded.Cloud),
@@ -215,7 +215,8 @@ fun MainScreen(viewModel: MainViewModel) {
         onDispose { context.unregisterReceiver(receiver) }
     }
 
-    val floatingBar = UiState.floatingBottomBar
+    val panorama = UiState.panorama
+    val floatingBar = panorama || UiState.floatingBottomBar
     // 液态玻璃：仅悬浮底栏生效
     val barBlur = UiState.bottomBarBlur && isRenderEffectSupported()
     // 服务器编辑页打开时隐藏底栏并禁用滑动切换
@@ -247,6 +248,12 @@ fun MainScreen(viewModel: MainViewModel) {
             drawContent()
         }
 
+        val scene = remember(pagerState, panorama) {
+            derivedStateOf {
+                if (panorama) (1f - pagerState.currentPage - pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                else 0f
+            }
+        }
         val bottomBar: @Composable () -> Unit = {
             // 编辑页打开时底栏整体滑出隐藏
             AnimatedVisibility(
@@ -316,14 +323,22 @@ fun MainScreen(viewModel: MainViewModel) {
         }
 
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val rail = useSideTabs(UiState.navigation, maxWidth.value)
+            val rail = !panorama && useSideTabs(UiState.navigation, maxWidth.value)
             Row(Modifier.fillMaxSize().background(surfaceColor)) {
                 if (rail && !serverEditing) SideTabs(mainState.selectedPage, ::selectTab)
                 Scaffold(
                     modifier = Modifier.weight(1f),
-                    bottomBar = { if (!rail) bottomBar() }
+                    bottomBar = {
+                        if (!rail && scene.value < 1f) {
+                            Box(Modifier.graphicsLayer {
+                                alpha = 1f - scene.value
+                                translationY = size.height * scene.value
+                            }) { bottomBar() }
+                        }
+                    }
                 ) { innerPadding ->
-                    val bottomPad = if (rail) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val bottomPad = if (panorama) 88.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        else if (rail) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         else innerPadding.calculateBottomPadding()
                     Box(modifier = if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier) {
                         HorizontalPager(
@@ -340,7 +355,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                 alpha = 1f - .32f * offset
                             }) {
                                 when (page) {
-                                    0 -> HomeTab(viewModel, bottomPad)
+                                    0 -> HomeTab(viewModel, bottomPad, scene, ::selectTab)
                                     1 -> HistoryScreen(bottomPadding = bottomPad, embedded = true, active = mainState.selectedPage == 1)
                                     2 -> ServerConfigScreen(bottomPadding = bottomPad, canBack = false)
                                     3 -> SettingsScreen(bottomPadding = bottomPad, canBack = false)
@@ -383,7 +398,7 @@ private fun SideTabs(selected: Int, select: (Int) -> Unit) {
 
 /** 主页 tab：状态 / 远程内容 / 同步操作 / 更多入口 */
 @Composable
-private fun HomeTab(viewModel: MainViewModel, bottomPadding: Dp) {
+private fun HomeTab(viewModel: MainViewModel, bottomPadding: Dp, scene: State<Float>, select: (Int) -> Unit) {
     val context = LocalContext.current
     val config = rememberSyncSettings(context)
     val isLoadingRemote by viewModel.isLoadingRemote
@@ -394,54 +409,51 @@ private fun HomeTab(viewModel: MainViewModel, bottomPadding: Dp) {
         stringResource(R.string.action_restart_systemui)
     )
 
-    AppToolBarListContainer(
-        title = stringResource(R.string.app_name),
-        isRefreshing = isLoadingRemote,
-        onRefresh = {
-            viewModel.refreshStatus()
-            viewModel.refreshRemoteContent()
-        },
-        bottomPadding = bottomPadding,
-        actions = {
-            IconButton(
-                onClick = { showRestartPopup = true },
-                modifier = Modifier.padding(end = 8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = stringResource(R.string.restart_menu),
-                    tint = MiuixTheme.colorScheme.onSurface
-                )
-            }
-            WindowListPopup(
-                show = showRestartPopup,
-                popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
-                alignment = PopupPositionProvider.Align.TopEnd,
-                onDismissRequest = { showRestartPopup = false },
-                content = {
-                    ListPopupColumn {
-                        restartItems.forEachIndexed { index, label ->
-                            DropdownImpl(
-                                text = label,
-                                optionSize = restartItems.size,
-                                isSelected = false,
-                                index = index,
-                                onSelectedIndexChange = { selectedIdx ->
-                                    showRestartPopup = false
-                                    when (selectedIdx) {
-                                        0 -> restartApp(context as Activity)
-                                        1 -> restartSystemUI(context)
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
+    val tools: @Composable () -> Unit = {
+        IconButton(
+            onClick = { showRestartPopup = true },
+            modifier = if (UiState.panorama) Modifier else Modifier.padding(end = 8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = stringResource(R.string.restart_menu),
+                tint = MiuixTheme.colorScheme.onSurface
             )
         }
-    ) {
+        WindowListPopup(
+            show = showRestartPopup,
+            popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
+            alignment = PopupPositionProvider.Align.TopEnd,
+            onDismissRequest = { showRestartPopup = false },
+            content = {
+                ListPopupColumn {
+                    restartItems.forEachIndexed { index, label ->
+                        DropdownImpl(
+                            text = label,
+                            optionSize = restartItems.size,
+                            isSelected = false,
+                            index = index,
+                            onSelectedIndexChange = { selectedIdx ->
+                                showRestartPopup = false
+                                when (selectedIdx) {
+                                    0 -> restartApp(context as Activity)
+                                    1 -> restartSystemUI(context)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        )
+    }
+    val refresh = {
+        viewModel.refreshStatus()
+        viewModel.refreshRemoteContent()
+        Unit
+    }
+    val content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
         item("status") {
-            StatusCard(viewModel, config)
+            StatusCard(viewModel, config, showCover = !UiState.panorama)
             // 模块激活且有新版本时显示更新提示
             val update by viewModel.updateInfo
             AnimatedVisibility(
@@ -473,6 +485,14 @@ private fun HomeTab(viewModel: MainViewModel, bottomPadding: Dp) {
                 )
             }
         }
+    }
+    if (UiState.panorama) {
+        PanoramaHome(config, scene, select, tools, isLoadingRemote, refresh, content)
+    } else {
+        AppToolBarListContainer(
+            title = stringResource(R.string.app_name), isRefreshing = isLoadingRemote,
+            onRefresh = refresh, bottomPadding = bottomPadding, actions = { tools() }, content = content
+        )
     }
 }
 

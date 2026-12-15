@@ -18,6 +18,21 @@ object UiState {
     private const val KEY_FLOATING_BOTTOM_BAR = "ui_floating_bottom_bar"
     private const val KEY_BOTTOM_BAR_BLUR = "ui_bottom_bar_blur"
 
+    var panorama by mutableStateOf(true)
+        private set
+    var sceneRail by mutableStateOf(true)
+        private set
+
+    fun setPanoramaMode(context: Context, enabled: Boolean) {
+        context.defaultSharedPreferences.editCommit { putBoolean("home_panorama", enabled) }
+        panorama = enabled
+    }
+
+    fun toggleSceneRail(context: Context) {
+        sceneRail = !sceneRail
+        context.defaultSharedPreferences.editCommit { putBoolean("home_rail", sceneRail) }
+    }
+
     var navigation by mutableStateOf(0)
         private set
 
@@ -43,6 +58,8 @@ object UiState {
 
     /** 从 SharedPreferences 同步最新值。 */
     fun sync(context: Context) {
+        panorama = context.defaultSharedPreferences.getBoolean("home_panorama", true)
+        sceneRail = context.defaultSharedPreferences.getBoolean("home_rail", true)
         navigation = context.defaultSharedPreferences.getInt("navigation_mode", 0).coerceIn(0, 2)
         blur = context.defaultSharedPreferences.getBoolean(KEY_BLUR, true)
         floatingBottomBar = context.defaultSharedPreferences.getBoolean(KEY_FLOATING_BOTTOM_BAR, true)

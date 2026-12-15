@@ -2,6 +2,8 @@ package io.github.erenche.syncclipboard.app.activity
 
 import android.content.Context
 import android.os.Bundle
+import android.os.Build
+import io.github.erenche.syncclipboard.app.R
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import io.github.erenche.syncclipboard.app.util.AppLangUtils
@@ -15,6 +17,16 @@ import io.github.erenche.syncclipboard.app.util.UiState
  * 提供通用的配置，如边缘到边缘显示、语言/区域设置、主题状态同步。
  */
 open class BaseActivity : ComponentActivity() {
+
+    private val internalPage get() = this !is MainActivity && this !is ShareActivity && this !is TransferActivity
+
+    @Suppress("DEPRECATION")
+    override fun finish() {
+        super.finish()
+        if (internalPage && Build.VERSION.SDK_INT < 34) {
+            overridePendingTransition(R.anim.page_return, R.anim.page_depart)
+        }
+    }
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLangUtils.wrapContext(newBase))
@@ -33,6 +45,15 @@ open class BaseActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (internalPage) {
+            if (Build.VERSION.SDK_INT >= 34) {
+                overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.page_arrive, R.anim.page_recede)
+                overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.page_return, R.anim.page_depart)
+            } else if (savedInstanceState == null) {
+                @Suppress("DEPRECATION")
+                overridePendingTransition(R.anim.page_arrive, R.anim.page_recede)
+            }
+        }
         // 同步主题状态，确保 Activity 重建后读取最新设置
         ThemeState.sync(this)
         // 同步界面状态（悬浮底栏/液态玻璃）

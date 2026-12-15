@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomeControlsTest {
+    @Test fun accentIsAlwaysOpaqueAndRequiresSixHexDigits() {
+        assertEquals(0xFF12ABEF.toInt(), parseAccent("#12abEF"))
+        assertEquals(0xFF000000.toInt(), parseAccent("000000"))
+        assertNull(parseAccent("#fff"))
+        assertNull(parseAccent("FF112233"))
+        assertNull(parseAccent("ffg012"))
+    }
+
     @Test fun autoLayoutFollowsWindow() {
         assertFalse(useSideTabs(0, 599f))
         assertTrue(useSideTabs(0, 600f))

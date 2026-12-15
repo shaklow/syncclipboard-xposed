@@ -86,6 +86,31 @@ object AppThemeUtils {
  * 在每个 Activity 创建时调用 [sync] 从 SharedPreferences 加载最新值。
  */
 object ThemeState {
+    var fromCover by mutableStateOf(false)
+        private set
+    var coverSeed by mutableStateOf(0)
+        private set
+    var customSeed by mutableStateOf(ThemeColor.BLUE.argb)
+        private set
+
+    fun setCoverSeed(context: Context, seed: Int) {
+        context.defaultSharedPreferences.editCommit { putInt("cover_seed", seed) }
+        coverSeed = seed
+        if (monetEnabled && fromCover) chooseSource(context, if (seed == 0) customSeed else seed, seed != 0)
+    }
+
+    fun chooseSource(context: Context, seed: Int, cover: Boolean = false) {
+        fromCover = cover
+        if (!cover && seed != 0) customSeed = seed
+        context.defaultSharedPreferences.editCommit {
+            putBoolean("color_from_cover", cover)
+            putInt("color_custom", customSeed)
+        }
+        AppThemeUtils.setThemeColor(context, AppThemeUtils.COLOR_DEFAULT)
+        updateKeyColor(context, seed)
+        updateMonet(context, true)
+    }
+
     var mode by mutableStateOf(AppThemeUtils.MODE_SYSTEM)
         private set
     /** 旧版主题颜色标识（兼容旧 id，读取后迁移到 [keyColor]，不再写入） */
@@ -118,6 +143,10 @@ object ThemeState {
             }
         }
         keyColor = AppThemeUtils.getKeyColor(context)
+        val prefs = context.defaultSharedPreferences
+        coverSeed = prefs.getInt("cover_seed", 0)
+        fromCover = prefs.getBoolean("color_from_cover", false) && coverSeed != 0
+        customSeed = prefs.getInt("color_custom", keyColor.takeUnless { it == 0 } ?: ThemeColor.BLUE.argb)
     }
 
     /** 更新主题模式，同时写入 SharedPreferences 与 state。 */

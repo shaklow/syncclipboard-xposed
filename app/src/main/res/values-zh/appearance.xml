@@ -4,7 +4,6 @@
     <string name="nav_bottom">底部导航</string>
     <string name="nav_side">侧边导航</string>
     <string name="cover_choose">选择首页背景</string>
-    <string name="cover_palette">从首页背景取色</string>
     <string name="cover_reset">恢复默认山景</string>
     <string name="cover_failed">无法加载这张图片</string>
     <string name="cover_custom">自定义颜色</string>
@@ -15,4 +14,22 @@
     <string name="service_group">同步与存储</string>
     <string name="other_group">更多</string>
     <string name="restart_menu">重启选项</string>
+    <string name="toggle_rail">展开或收起侧栏</string>
+    <string name="panorama">全景首页</string>
+    <string name="panorama_hint">首页显示全屏壁纸与时钟侧栏，其他页面使用悬浮导航。</string>
+    <string name="palette_screen">配色</string>
+    <string name="source_title">颜色来源</string>
+    <string name="source_system">系统配色</string>
+    <string name="source_system_desc">跟随 Android 12 及以上版本的系统壁纸</string>
+    <string name="source_home">首页壁纸</string>
+    <string name="source_home_desc">随首页壁纸更新配色</string>
+    <string name="source_missing">请先选择首页背景</string>
+    <string name="source_custom">自选颜色</string>
+    <string name="source_custom_desc">从下面的色板选择颜色</string>
+    <string name="preview_colors">配色预览</string>
+    <string name="color_primary">主要</string>
+    <string name="color_secondary">次要</string>
+    <string name="source_original">MIUIX 默认配色</string>
+    <string name="color_options">色板选项</string>
+    <string name="hex_colour">色值（#RRGGBB）</string>
 </resources>

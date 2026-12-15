@@ -4,7 +4,6 @@
     <string name="nav_bottom">Bottom bar</string>
     <string name="nav_side">Sidebar</string>
     <string name="cover_choose">Choose home cover</string>
-    <string name="cover_palette">Use cover colours</string>
     <string name="cover_reset">Restore landscape</string>
     <string name="cover_failed">Could not load this image</string>
     <string name="cover_custom">Custom colour</string>
@@ -15,4 +14,22 @@
     <string name="service_group">Sync and storage</string>
     <string name="other_group">More</string>
     <string name="restart_menu">Restart options</string>
+    <string name="toggle_rail">Toggle sidebar</string>
+    <string name="panorama">Panorama home</string>
+    <string name="panorama_hint">Full-screen wallpaper and a clock sidebar on Home. Floating tabs on other pages.</string>
+    <string name="palette_screen">Colours</string>
+    <string name="source_title">Colour source</string>
+    <string name="source_system">System palette</string>
+    <string name="source_system_desc">Follow the system wallpaper on Android 12 and later</string>
+    <string name="source_home">Home wallpaper</string>
+    <string name="source_home_desc">Update colours when the home wallpaper changes</string>
+    <string name="source_missing">Choose a home wallpaper first</string>
+    <string name="source_custom">Custom colour</string>
+    <string name="source_custom_desc">Pick a colour from the palette below</string>
+    <string name="preview_colors">Preview</string>
+    <string name="color_primary">Primary</string>
+    <string name="color_secondary">Secondary</string>
+    <string name="source_original">Default MIUIX colours</string>
+    <string name="color_options">Palette options</string>
+    <string name="hex_colour">Hex colour (#RRGGBB)</string>
 </resources>

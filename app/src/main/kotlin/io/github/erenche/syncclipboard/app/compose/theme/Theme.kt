@@ -25,7 +25,7 @@ object CurrentThemeConfigs {
 /**
  * App 主题入口。
  *
- * 基于 miuix 0.9.3 的 [ThemeController]（Monet 配色管线，materialKolor 生成方案）：
+ * 基于 miuix 0.9.4 的 [ThemeController]（Monet 配色管线，materialKolor 生成方案）：
  * - 非 Monet：System / Light / Dark（miuix 默认配色）
  * - Monet：MonetSystem / MonetLight / MonetDark + 种子色（自定义或系统壁纸动态色）
  *   + [ThemePaletteStyle]（9 种配色风格）+ [ThemeColorSpec]（2021/2025 规格）

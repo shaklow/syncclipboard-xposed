@@ -41,11 +41,13 @@ private suspend fun importCover(context: Context, uri: Uri) = withContext(Dispat
         decoder.setTargetSize((size.width * scale).toInt().coerceAtLeast(1), (size.height * scale).toInt().coerceAtLeast(1))
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
     }
+    val seed = WallpaperColors.fromBitmap(bitmap).primaryColor.toArgb()
     val file = artwork(context)
     val stream = file.startWrite()
     try {
         check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream))
         file.finishWrite(stream)
+        seed
     } catch (e: Exception) {
         file.failWrite(stream)
         throw e
@@ -53,7 +55,7 @@ private suspend fun importCover(context: Context, uri: Uri) = withContext(Dispat
 }
 
 @Composable
-private fun rememberCover(): Bitmap? {
+internal fun rememberCover(): Bitmap? {
     val context = LocalContext.current
     return produceState<Bitmap?>(null, revision) {
         value = withContext(Dispatchers.IO) {
@@ -66,13 +68,19 @@ private fun rememberCover(): Bitmap? {
 internal fun CoverPreferences() {
     val context = LocalContext.current
     val photo = rememberCover()
+    LaunchedEffect(photo) {
+        if (photo != null && ThemeState.coverSeed == 0) {
+            val seed = withContext(Dispatchers.Default) { WallpaperColors.fromBitmap(photo).primaryColor.toArgb() }
+            ThemeState.setCoverSeed(context, seed)
+        }
+    }
     val scope = rememberCoroutineScope()
     var importing by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             importing = true
             try {
-                importCover(context, uri)
+                ThemeState.setCoverSeed(context, importCover(context, uri))
                 revision++
             } catch (_: java.io.IOException) {
                 android.widget.Toast.makeText(context, R.string.cover_failed, android.widget.Toast.LENGTH_SHORT).show()
@@ -89,16 +97,10 @@ internal fun CoverPreferences() {
             if (!importing) picker.launch("image/*")
         })
         if (photo != null) {
-            ArrowPreference(title = stringResource(R.string.cover_palette), onClick = {
-                scope.launch {
-                    val seed = withContext(Dispatchers.Default) { WallpaperColors.fromBitmap(photo).primaryColor.toArgb() }
-                    ThemeState.updateKeyColor(context, seed)
-                    ThemeState.updateMonet(context, true)
-                }
-            })
             ArrowPreference(title = stringResource(R.string.cover_reset), onClick = {
                 if (!importing) {
                     artwork(context).delete()
+                    ThemeState.setCoverSeed(context, 0)
                     revision++
                 }
             })
@@ -121,12 +123,12 @@ internal fun CoverArt(modifier: Modifier, photo: Bitmap? = rememberCover()) {
             val sun = Offset(w * .72f, h * .39f)
             drawCircle(Brush.radialGradient(listOf(Color.White.copy(.36f), Color.Transparent),
                 center = sun, radius = h * .5f), h * .5f, sun)
-            drawCircle(Color.White.copy(.68f), h * .208f, sun)
+            drawCircle(Color.White.copy(.68f), minOf(h * .208f, w * .225f), sun)
             // Two tiny birds over the ridge, drawn at the scale of the cover.
             for ((x, y) in listOf(.29f to .32f, .37f to .24f)) {
                 val a = w*x
                 val b = h*y
-                val r = h*.048f
+                val r = minOf(w, h) * .048f
                 drawPath(Path().apply {
                     moveTo(a-r, b)
                     quadraticTo(a-r*.3f, b-r*.18f, a, b+r*.42f)

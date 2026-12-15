@@ -1,8 +1,8 @@
 package io.github.erenche.syncclipboard.app.component
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.SpringSpec
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
@@ -18,16 +18,9 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-/** 底栏导航共用的弹簧参数 */
-private val PagerNavigationSpringSpec: SpringSpec<Float> = spring(
-    stiffness = 322.2f,
-    dampingRatio = 32.31f / (2f * kotlin.math.sqrt(322.2f)),
-    visibilityThreshold = 0.5f,
-)
-
 /**
  * 底栏选中页的唯一事实源：点击立即更新 [selectedPage]，
- * 页面以弹簧动画滚动；滑动切换由 [syncPage] 回写。
+ * 页面沿实际距离连续滚动；滑动切换由 [syncPage] 回写。
  */
 class MainPagerState(
     val pagerState: PagerState,
@@ -52,7 +45,7 @@ class MainPagerState(
         navJob = coroutineScope.launch {
             val myJob = coroutineContext.job
             try {
-                pagerState.springAnimateToPage(targetIndex)
+                pagerState.glideToPage(targetIndex)
             } finally {
                 if (navJob == myJob) {
                     isNavigating = false
@@ -71,8 +64,8 @@ class MainPagerState(
     }
 }
 
-/** 以弹簧动画滚动到目标页（自带 snap 收尾，处理中途拦截的滚动） */
-private suspend fun PagerState.springAnimateToPage(target: Int) {
+/** 连续滚动到目标页（自带 snap 收尾，处理中途拦截的滚动） */
+private suspend fun PagerState.glideToPage(target: Int) {
     if (target !in 0 until pageCount) return
     var shouldSnapToTarget = false
     scroll(MutatePriority.UserInput) {
@@ -85,7 +78,7 @@ private suspend fun PagerState.springAnimateToPage(target: Int) {
         var skipScroll = false
         Animatable(0f).animateTo(
             targetValue = scrollPixels,
-            animationSpec = PagerNavigationSpringSpec,
+            animationSpec = tween(280 + (abs(distance) * 48).toInt(), easing = FastOutSlowInEasing),
         ) {
             if (skipScroll) return@animateTo
 

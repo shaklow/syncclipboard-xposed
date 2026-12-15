@@ -91,7 +91,7 @@ internal fun SyncOverview.details(context: Context): List<Pair<String, String>> 
 }
 
 @Composable
-internal fun StatusCard(viewModel: MainViewModel, config: AppConfig) {
+internal fun StatusCard(viewModel: MainViewModel, config: AppConfig, showCover: Boolean) {
     val active by viewModel.isModuleActive
     val status by viewModel.overview
     val context = LocalContext.current
@@ -114,19 +114,9 @@ internal fun StatusCard(viewModel: MainViewModel, config: AppConfig) {
     }
     Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth()
         .clickable(enabled = data != null) { expanded = !expanded }.animateContentSize()) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))) {
+        if (showCover) Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))) {
             CoverArt(Modifier.fillMaxWidth().height(162.dp))
-            config.activeServer()?.let { server ->
-                val protocol = when (server.type) {
-                    ServerType.syncclipboard -> R.string.server_type_syncclipboard
-                    ServerType.webdav -> R.string.server_type_webdav
-                    ServerType.s3 -> R.string.server_type_s3
-                }
-                Text(stringResource(protocol), fontSize = 12.sp, color = colors.onSurface,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
-                        .background(colors.surface.copy(alpha = .88f), CircleShape)
-                        .padding(horizontal = 12.dp, vertical = 5.dp))
-            }
+            ServerBadge(config, Modifier.align(Alignment.BottomStart))
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -166,4 +156,18 @@ internal fun StatusCard(viewModel: MainViewModel, config: AppConfig) {
             }
         }
     }
+}
+
+@Composable
+internal fun ServerBadge(config: AppConfig, modifier: Modifier) {
+    val colors = MiuixTheme.colorScheme
+    val type = config.activeServer()?.type ?: return
+    val protocol = when (type) {
+        ServerType.syncclipboard -> R.string.server_type_syncclipboard
+        ServerType.webdav -> R.string.server_type_webdav
+        ServerType.s3 -> R.string.server_type_s3
+    }
+    Text(stringResource(protocol), fontSize = 12.sp, color = colors.onSurface,
+        modifier = modifier.padding(10.dp).background(colors.surface.copy(alpha = .88f), CircleShape)
+            .padding(horizontal = 12.dp, vertical = 5.dp))
 }

@@ -15,7 +15,7 @@ An LSPosed/Xposed module that syncs clipboard content between devices via [SyncC
 - **Quick settings tile** — one-tap toggle for auto sync, long-press to open the app
 - **Multiple backends** — SyncClipboard server (SignalR push), WebDAV, S3-compatible
 - **Battery friendly** — retry backoff and optional pauses for screen off, battery saver or mobile data
-- **MIUIX theme** — In Settings → Appearance Settings, choose a home cover, extract an accent colour or customise Monet. Adaptive navigation shows a sidebar from 600 dp. You can also pin the bottom bar or sidebar.
+- **Panorama home** — The clock and shortcuts sit on a collapsible rail. In Settings → Appearance Settings → Colours, choose the system palette, home wallpaper or a custom colour. Turn off Panorama to use bottom, side or adaptive navigation.
 - **Hot reload** — LSPosed API 102: update the module without restarting SystemUI
 
 ## Requirements
