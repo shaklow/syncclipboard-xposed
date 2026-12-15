@@ -17,7 +17,15 @@ internal class RootMigration(private val context: Context, private val client: R
     private val prefs = Prefs.getPrefs(context)
     private val keyPattern = Regex("[a-f0-9]{64}")
 
-    suspend fun run(active: String) {
+    suspend fun run(active: String, expireCodes: Boolean) {
+        if (expireCodes) {
+            for ((hash, due) in LegacyExpiryStore.load(context, active)) {
+                client.archive.command("expire") { put("hash", hash); put("due", due) }
+                LegacyExpiryStore.update(context, active, hash, null)
+            }
+        } else {
+            client.archive.command("cancelExpiry")
+        }
         val keys = setOf(active) + EngineStorage.serverKeys(context) +
             prefs.all.keys.filter { it.startsWith("upload_queue:") }.map { it.substringAfter(':') }
         for (key in keys.filter(keyPattern::matches)) {

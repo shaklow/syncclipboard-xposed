@@ -31,7 +31,9 @@ Enable this module for **`com.android.systemui`**.
 ## Choose a sync mode
 
 - **Standard** runs the sync engine and its network client in SystemUI.
-- **Root networking** uses the [KernelSU or Magisk module](root-module/README.md). Install the APK and ZIP from the same build, start the daemon, then enable Root networking in the app’s compatibility settings. With the matching v0.3.0 module, the daemon manages polling, SignalR, uploads, attachment caching and history sync. SystemUI reads and writes the clipboard, grants URI access and reports device state.
+- **Root networking** uses the [KernelSU or Magisk module](root-module/README.md). Install the APK and ZIP from the same build, start the daemon, then enable Root networking in the app’s compatibility settings. With the matching v0.3.1 module, the daemon manages polling, SignalR, uploads, attachment caching and history sync. SystemUI reads and writes the clipboard, grants URI access and reports device state.
+
+Both modes share the clipboard and device monitors. Switching modes closes the previous session before the new one starts. If the Root module is unavailable, SystemUI will not fall back to standard networking.
 
 Update the module before installing the matching APK. On first use, the module imports existing history and available files per server. After verification, the hook removes the migrated databases and caches. Standard mode uses a separate Room database and does not retrieve migrated local history automatically. Uninstalling the Root module erases its private data. Check that uploads and deletions have finished first.
 
