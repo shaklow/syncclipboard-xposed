@@ -27,10 +27,10 @@ room = "2.7.1"
 ksp = "2.3.11"
 
 # MIUIX UI
-miuixUI = "0.9.3"
-miuixIcons = "0.9.3"
-miuixPreference = "0.9.3"
-miuixBlur = "0.9.3"
+miuixUI = "0.9.4"
+miuixIcons = "0.9.4"
+miuixPreference = "0.9.4"
+miuixBlur = "0.9.4"
 
 # Compose Material Icons（底栏图标）
 materialIconsExtended = "1.7.8"

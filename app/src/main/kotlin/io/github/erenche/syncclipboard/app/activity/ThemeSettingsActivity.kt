@@ -70,6 +70,7 @@ fun ThemeSettingsScreen(
         onBack = { activity?.finish() },
         bottomPadding = bottomPadding,
     ) {
+        item("cover") { CoverPreferences() }
         // ── 主题模式（沿用原设置页的下拉样式）──────────────────
         item("mode") {
             Card(
@@ -133,10 +134,10 @@ fun ThemeSettingsScreen(
                         val keyColor = ThemeState.keyColor
                         OverlayDropdownPreference(
                             title = stringResource(R.string.settings_key_color),
-                            items = colorItems,
-                            selectedIndex = colorValues.indexOf(keyColor).takeIf { it >= 0 } ?: 0,
+                            items = if (keyColor in colorValues) colorItems else colorItems + stringResource(R.string.cover_custom),
+                            selectedIndex = colorValues.indexOf(keyColor).takeIf { it >= 0 } ?: colorValues.size,
                             onSelectedIndexChange = { index ->
-                                ThemeState.updateKeyColor(context, colorValues[index])
+                                colorValues.getOrNull(index)?.let { ThemeState.updateKeyColor(context, it) }
                             },
                         )
 
@@ -177,6 +178,12 @@ fun ThemeSettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .fillMaxWidth()
             ) {
+                OverlayDropdownPreference(
+                    title = stringResource(R.string.nav_placement),
+                    items = listOf(stringResource(R.string.nav_auto), stringResource(R.string.nav_bottom), stringResource(R.string.nav_side)),
+                    selectedIndex = UiState.navigation,
+                    onSelectedIndexChange = { UiState.updateNavigation(context, it) }
+                )
                 SwitchPreference(
                     title = stringResource(R.string.setting_blur),
                     summary = stringResource(R.string.setting_blur_summary),
@@ -235,7 +242,7 @@ fun themeSummary(context: Context): String {
                     ThemeColor.DEFAULT -> context.getString(R.string.color_default)
                 }
             } else {
-                context.getString(R.string.color_default)
+                context.getString(R.string.cover_custom)
             }
         }
         "${context.getString(R.string.settings_monet)} · $name"

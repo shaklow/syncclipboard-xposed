@@ -15,7 +15,7 @@
 - **快捷磁贴** —— 一键开关自动同步，长按进入应用
 - **多后端** —— SyncClipboard 服务器（SignalR 推送）、WebDAV、S3 兼容存储
 - **省电策略** —— 退避重试，可按息屏、省电模式或移动网络状态暂停同步
-- **MIUIX 主题** —— 底栏导航、液态玻璃、Monet 动态配色（种子色/风格/规格）
+- **MIUIX 主题** —— 在「设置 → 外观设置」选择首页背景、从背景取色或设置 Monet 配色。自适应导航在窗口宽度达到 600 dp 时显示侧栏，也可固定为底栏或侧栏。
 - **热重载** —— LSPosed API 102：更新模块无需重启 SystemUI
 
 ## 要求
@@ -66,4 +66,5 @@ Apache 2.0
 - **[InstallerX-Revived](https://github.com/wxxsfxyzm/InstallerX-Revived)**（GPLv3）—— 液态玻璃底栏实现参考
 - **[MIUIX](https://github.com/Yukon123/Compose-Miuix)**（Apache 2.0）—— UI 组件库与 Monet 动态配色管线（`ThemeController`）
 - **[materialKolor](https://github.com/materialkolor/material-kolor)**（Apache 2.0）—— Material Color Utilities 配色生成实现
+- **[Aster](https://github.com/LyraVoid/Aster)**（GPLv3）—— 首页布局、自适应导航和分组设置的设计参考
 - **[SukiSU-Ultra](https://github.com/SukiSU-Ultra)**（GPLv3）—— 主题设置界面的 UI 设计参考与种子色调色板选型

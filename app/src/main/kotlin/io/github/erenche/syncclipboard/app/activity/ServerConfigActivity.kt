@@ -212,6 +212,7 @@ private fun ServerListPane(
     val context = LocalContext.current
 
     AppToolBarListContainer(
+        largeTitle = true,
         title = stringResource(R.string.activity_server_config),
         canBack = canBack,
         onBack = onBack,
@@ -261,64 +262,57 @@ private fun ServerListPane(
                 }
             }
         } else {
-            item("server_list") {
-                Card(
-                    modifier = Modifier
-                        .padding(start = 16.dp, top = 16.dp, end = 16.dp)
-                        .fillMaxWidth()
-                ) {
-                    servers.forEachIndexed { index, server ->
-                        val isActive = index == activeIndex
-                        Column {
-                            ArrowPreference(
-                                title = server.name ?: server.url,
-                                summary = buildServerSummary(server, context),
-                                startAction = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .background(
-                                                color = MiuixTheme.colorScheme.primary.copy(alpha = if (isActive) 0.12f else 0.06f),
-                                                shape = RoundedCornerShape(10.dp)
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
+            item("server_count") {
+                SmallTitle(text = stringResource(R.string.server_count, servers.size))
+            }
+            items(count = servers.size) { index ->
+                val server = servers[index]
+                val isActive = index == activeIndex
+                val primary = MiuixTheme.colorScheme.primary
+                Card(modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth()) {
+                    Column(Modifier.background(if (isActive) primary.copy(alpha = .065f) else androidx.compose.ui.graphics.Color.Transparent)) {
+                        ArrowPreference(
+                            title = server.name ?: server.url,
+                            summary = buildServerSummary(server, context),
+                            startAction = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .background(
+                                            color = MiuixTheme.colorScheme.primary.copy(alpha = if (isActive) 0.12f else 0.06f),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = serverTypeIcon(server.type),
+                                        contentDescription = null,
+                                        tint = if (isActive) MiuixTheme.colorScheme.primary
+                                            else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            },
+                            endActions = {
+                                if (isActive) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
-                                            imageVector = serverTypeIcon(server.type),
-                                            contentDescription = null,
-                                            tint = if (isActive) MiuixTheme.colorScheme.primary
-                                                else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                            modifier = Modifier.size(18.dp)
+                                            imageVector = MiuixIcons.Ok,
+                                            contentDescription = stringResource(R.string.server_active),
+                                            tint = MiuixTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.server_active),
+                                            fontSize = 12.sp,
+                                            color = MiuixTheme.colorScheme.primary
                                         )
                                     }
-                                },
-                                endActions = {
-                                    if (isActive) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = MiuixIcons.Ok,
-                                                contentDescription = stringResource(R.string.server_active),
-                                                tint = MiuixTheme.colorScheme.primary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = stringResource(R.string.server_active),
-                                                fontSize = 12.sp,
-                                                color = MiuixTheme.colorScheme.primary
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = { onEditServer(index) }
-                            )
-                            if (index < servers.lastIndex) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    color = MiuixTheme.colorScheme.dividerLine
-                                )
-                            }
-                        }
+                                }
+                            },
+                            onClick = { onEditServer(index) }
+                        )
                     }
                 }
             }

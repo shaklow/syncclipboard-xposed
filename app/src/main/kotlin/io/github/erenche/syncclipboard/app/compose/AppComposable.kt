@@ -1,6 +1,9 @@
 package io.github.erenche.syncclipboard.app.compose
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.TopAppBar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,6 +71,7 @@ fun AppToolBarListContainer(
     onRefresh: (() -> Unit)? = null,
     bottomPadding: Dp = 0.dp,
     listState: LazyListState? = null,
+    largeTitle: Boolean = false,
     /** 固定在顶栏下方的常驻内容（如搜索框），随顶栏毛玻璃背景固定，不随列表滚动 */
     stickyContent: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit
@@ -78,21 +82,25 @@ fun AppToolBarListContainer(
         val blurActive = backdrop != null
         val defaultListState = rememberLazyListState()
         val state = listState ?: defaultListState
+        val scroll = if (largeTitle) MiuixScrollBehavior() else null
         Scaffold(
+            modifier = if (scroll == null) Modifier else Modifier.nestedScroll(scroll.nestedScrollConnection),
             topBar = {
                 BlurredBar(backdrop) {
                     Column {
-                        SmallTopAppBar(
-                            title = title,
-                            navigationIcon = {
-                                when {
-                                    navigationIcon != null -> navigationIcon()
-                                    canBack -> NavigationBackIcon(onBack)
-                                }
-                            },
-                            actions = actions,
-                            color = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
-                        )
+                        val navigation: @Composable () -> Unit = {
+                            when {
+                                navigationIcon != null -> navigationIcon()
+                                canBack -> NavigationBackIcon(onBack)
+                            }
+                        }
+                        val color = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
+                        if (scroll != null) {
+                            TopAppBar(title = title, navigationIcon = navigation, actions = actions,
+                                scrollBehavior = scroll, color = color)
+                        } else {
+                            SmallTopAppBar(title = title, navigationIcon = navigation, actions = actions, color = color)
+                        }
                         // 常驻固定区：背景色与顶栏一致（毛玻璃关闭时）
                         if (stickyContent != null) {
                             Box(

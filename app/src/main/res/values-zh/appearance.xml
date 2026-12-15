@@ -1,0 +1,18 @@
+<resources>
+    <string name="nav_placement">导航布局</string>
+    <string name="nav_auto">自适应</string>
+    <string name="nav_bottom">底部导航</string>
+    <string name="nav_side">侧边导航</string>
+    <string name="cover_choose">选择首页背景</string>
+    <string name="cover_palette">从首页背景取色</string>
+    <string name="cover_reset">恢复默认山景</string>
+    <string name="cover_failed">无法加载这张图片</string>
+    <string name="cover_custom">自定义颜色</string>
+    <string name="log_filters">筛选日志</string>
+    <string name="log_count">共 %1$d 条</string>
+    <string name="server_count">共 %1$d 个服务器</string>
+    <string name="appearance_group">个性化</string>
+    <string name="service_group">同步与存储</string>
+    <string name="other_group">更多</string>
+    <string name="restart_menu">重启选项</string>
+</resources>

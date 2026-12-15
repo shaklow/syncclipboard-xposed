@@ -1,0 +1,18 @@
+<resources>
+    <string name="nav_placement">Navigation layout</string>
+    <string name="nav_auto">Adaptive</string>
+    <string name="nav_bottom">Bottom bar</string>
+    <string name="nav_side">Sidebar</string>
+    <string name="cover_choose">Choose home cover</string>
+    <string name="cover_palette">Use cover colours</string>
+    <string name="cover_reset">Restore landscape</string>
+    <string name="cover_failed">Could not load this image</string>
+    <string name="cover_custom">Custom colour</string>
+    <string name="log_filters">Filter logs</string>
+    <string name="log_count">%1$d entries</string>
+    <string name="server_count">%1$d servers</string>
+    <string name="appearance_group">Personalisation</string>
+    <string name="service_group">Sync and storage</string>
+    <string name="other_group">More</string>
+    <string name="restart_menu">Restart options</string>
+</resources>

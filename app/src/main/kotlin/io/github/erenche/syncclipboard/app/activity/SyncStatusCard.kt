@@ -1,7 +1,9 @@
 package io.github.erenche.syncclipboard.app.activity
 
 import android.content.Context
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -9,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -19,7 +22,9 @@ import io.github.erenche.syncclipboard.app.R
 import io.github.erenche.syncclipboard.app.viewmodel.MainViewModel
 import io.github.erenche.syncclipboard.common.model.SyncOverview
 import io.github.erenche.syncclipboard.common.model.SyncPhase
-import top.yukonga.miuix.kmp.basic.Card
+import io.github.erenche.syncclipboard.common.model.AppConfig
+import io.github.erenche.syncclipboard.common.model.ServerType
+import io.github.erenche.syncclipboard.common.model.activeServer
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.Instant
@@ -86,7 +91,7 @@ internal fun SyncOverview.details(context: Context): List<Pair<String, String>> 
 }
 
 @Composable
-internal fun StatusCard(viewModel: MainViewModel) {
+internal fun StatusCard(viewModel: MainViewModel, config: AppConfig) {
     val active by viewModel.isModuleActive
     val status by viewModel.overview
     val context = LocalContext.current
@@ -107,12 +112,29 @@ internal fun StatusCard(viewModel: MainViewModel) {
         SyncPhase.SCREEN, SyncPhase.BATTERY, SyncPhase.MOBILE -> Color(0xFFED8734)
         else -> Color(0xFFE6B035)
     }
-    Card(modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().clickable(enabled = data != null) { expanded = !expanded }.padding(16.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+        .clickable(enabled = data != null) { expanded = !expanded }.animateContentSize()) {
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))) {
+            CoverArt(Modifier.fillMaxWidth().height(162.dp))
+            config.activeServer()?.let { server ->
+                val protocol = when (server.type) {
+                    ServerType.syncclipboard -> R.string.server_type_syncclipboard
+                    ServerType.webdav -> R.string.server_type_webdav
+                    ServerType.s3 -> R.string.server_type_s3
+                }
+                Text(stringResource(protocol), fontSize = 12.sp, color = colors.onSurface,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
+                        .background(colors.surface.copy(alpha = .88f), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 5.dp))
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(11.dp).background(accent, CircleShape))
+                Box(Modifier.size(30.dp).background(accent.copy(alpha = .15f), CircleShape), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(12.dp).background(accent, CircleShape))
+                }
                 Spacer(Modifier.width(10.dp))
-                Text(stringResource(title), modifier = Modifier.weight(1f), fontSize = 18.sp,
+                Text(stringResource(title), modifier = Modifier.weight(1f), fontSize = 24.sp, lineHeight = 29.sp,
                     fontWeight = FontWeight.Bold, color = colors.onSurface)
                 if (data != null) Text(stringResource(if (expanded) R.string.diag_collapse else R.string.diag_details),
                     color = colors.primary, fontSize = 14.sp)

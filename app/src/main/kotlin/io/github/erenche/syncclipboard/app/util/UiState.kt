@@ -18,6 +18,14 @@ object UiState {
     private const val KEY_FLOATING_BOTTOM_BAR = "ui_floating_bottom_bar"
     private const val KEY_BOTTOM_BAR_BLUR = "ui_bottom_bar_blur"
 
+    var navigation by mutableStateOf(0)
+        private set
+
+    fun updateNavigation(context: Context, mode: Int) {
+        navigation = mode.coerceIn(0, 2)
+        context.defaultSharedPreferences.editCommit { putInt("navigation_mode", navigation) }
+    }
+
     /** 常规底栏的模糊背景（设备不支持时自动降级为纯色） */
     var blur by mutableStateOf(true)
         private set
@@ -35,6 +43,7 @@ object UiState {
 
     /** 从 SharedPreferences 同步最新值。 */
     fun sync(context: Context) {
+        navigation = context.defaultSharedPreferences.getInt("navigation_mode", 0).coerceIn(0, 2)
         blur = context.defaultSharedPreferences.getBoolean(KEY_BLUR, true)
         floatingBottomBar = context.defaultSharedPreferences.getBoolean(KEY_FLOATING_BOTTOM_BAR, true)
         bottomBarBlur = context.defaultSharedPreferences.getBoolean(KEY_BOTTOM_BAR_BLUR, true)

@@ -22,6 +22,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -304,32 +315,67 @@ fun MainScreen(viewModel: MainViewModel) {
             }
         }
 
-        Scaffold(bottomBar = { bottomBar() }) { innerPadding ->
-            val bottomPad = innerPadding.calculateBottomPadding()
-            Box(
-                modifier = if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier
-            ) {
-                HorizontalPager(
-                    state = pagerState,
-                    userScrollEnabled = !serverEditing,
-                    modifier = Modifier
-                        .then(
-                            if (floatingBar && barBlur) Modifier.layerBackdrop(backdrop) else Modifier
-                        ),
-                    beyondViewportPageCount = bottomTabs.size - 1,
-                    overscrollEffect = null,
-                ) { page ->
-                    when (page) {
-                        0 -> HomeTab(viewModel, bottomPad)
-                        1 -> HistoryScreen(
-            bottomPadding = bottomPad,
-            embedded = true,
-            active = mainState.selectedPage == 1,
-        )
-                        2 -> ServerConfigScreen(bottomPadding = bottomPad, canBack = false)
-                        3 -> SettingsScreen(bottomPadding = bottomPad, canBack = false)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val rail = useSideTabs(UiState.navigation, maxWidth.value)
+            Row(Modifier.fillMaxSize().background(surfaceColor)) {
+                if (rail && !serverEditing) SideTabs(mainState.selectedPage, ::selectTab)
+                Scaffold(
+                    modifier = Modifier.weight(1f),
+                    bottomBar = { if (!rail) bottomBar() }
+                ) { innerPadding ->
+                    val bottomPad = if (rail) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        else innerPadding.calculateBottomPadding()
+                    Box(modifier = if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier) {
+                        HorizontalPager(
+                            state = pagerState,
+                            userScrollEnabled = !serverEditing,
+                            modifier = if (!rail && floatingBar && barBlur) Modifier.layerBackdrop(backdrop) else Modifier,
+                            beyondViewportPageCount = bottomTabs.size - 1,
+                            overscrollEffect = null,
+                        ) { page ->
+                            Box(Modifier.fillMaxSize().graphicsLayer {
+                                val offset = kotlin.math.abs(pagerState.getOffsetDistanceInPages(page)).coerceAtMost(1f)
+                                scaleX = 1f - .035f * offset
+                                scaleY = scaleX
+                                alpha = 1f - .32f * offset
+                            }) {
+                                when (page) {
+                                    0 -> HomeTab(viewModel, bottomPad)
+                                    1 -> HistoryScreen(bottomPadding = bottomPad, embedded = true, active = mainState.selectedPage == 1)
+                                    2 -> ServerConfigScreen(bottomPadding = bottomPad, canBack = false)
+                                    3 -> SettingsScreen(bottomPadding = bottomPad, canBack = false)
+                                }
+                            }
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+internal fun useSideTabs(mode: Int, widthDp: Float) = mode == 2 || (mode == 0 && widthDp >= 600f)
+
+@Composable
+private fun SideTabs(selected: Int, select: (Int) -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    Column(
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+            .width(80.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
+    ) {
+        bottomTabs.forEachIndexed { index, tab ->
+            val chosen = selected == index
+            val tint = if (chosen) colors.primary else colors.onSurface.copy(alpha = .7f)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp)
+                    .background(if (chosen) tint.copy(alpha = .13f) else Color.Transparent, RoundedCornerShape(20.dp))
+                    .selectable(chosen, role = Role.Tab, onClick = { select(index) }).padding(vertical = 11.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(imageVector = tab.icon, contentDescription = null, tint = tint)
+                Text(stringResource(tab.labelRes), fontSize = 11.sp, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -339,6 +385,7 @@ fun MainScreen(viewModel: MainViewModel) {
 @Composable
 private fun HomeTab(viewModel: MainViewModel, bottomPadding: Dp) {
     val context = LocalContext.current
+    val config = rememberSyncSettings(context)
     val isLoadingRemote by viewModel.isLoadingRemote
     val isActive by viewModel.isModuleActive
     var showRestartPopup by remember { mutableStateOf(false) }
@@ -361,8 +408,8 @@ private fun HomeTab(viewModel: MainViewModel, bottomPadding: Dp) {
                 modifier = Modifier.padding(end = 8.dp)
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Refresh,
-                    contentDescription = stringResource(R.string.action_refresh),
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = stringResource(R.string.restart_menu),
                     tint = MiuixTheme.colorScheme.onSurface
                 )
             }
@@ -394,7 +441,7 @@ private fun HomeTab(viewModel: MainViewModel, bottomPadding: Dp) {
         }
     ) {
         item("status") {
-            StatusCard(viewModel)
+            StatusCard(viewModel, config)
             // 模块激活且有新版本时显示更新提示
             val update by viewModel.updateInfo
             AnimatedVisibility(
@@ -410,7 +457,7 @@ private fun HomeTab(viewModel: MainViewModel, bottomPadding: Dp) {
             }
         }
         item("remote_content") { RemoteContentCard(viewModel) }
-        item("sync_controls") { SyncControlsCard(viewModel) }
+        item("sync_controls") { SyncControlsCard(viewModel, config) }
         item("log") {
             Card(
                 modifier = Modifier.padding(
@@ -465,7 +512,7 @@ private fun UpdateCard(updateInfo: UpdateInfo?, onClick: () -> Unit) {
 }
 
 @Composable
-fun SyncControlsCard(viewModel: MainViewModel) {
+private fun SyncControlsCard(viewModel: MainViewModel, config: AppConfig) {
     val isBusy by viewModel.isBusy
     val toast by viewModel.toast.collectAsState()
     val context = LocalContext.current
@@ -497,24 +544,34 @@ fun SyncControlsCard(viewModel: MainViewModel) {
         }
     }
 
-    Card(
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp).fillMaxWidth()
-    ) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        SyncAction(Icons.Rounded.CloudUpload, R.string.action_upload_now, !isBusy) { viewModel.uploadNow() }
+        SyncAction(Icons.Rounded.CloudDownload, R.string.action_sync_now, !isBusy) { viewModel.triggerSync() }
+    }
+    Card(modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp).fillMaxWidth()) {
+        HomeSyncSwitch(config)
         ArrowPreference(
-            title = stringResource(R.string.action_sync_now),
-            summary = if (isBusy) "..." else stringResource(R.string.main_sync_now_desc),
-            onClick = { if (!isBusy) viewModel.triggerSync() }
-        )
-        ArrowPreference(
-            title = stringResource(R.string.action_upload_now),
-            summary = if (isBusy) "..." else stringResource(R.string.main_upload_now_desc),
-            onClick = { if (!isBusy) viewModel.uploadNow() }
-        )
-        ArrowPreference(
+            startAction = { Icon(imageVector = Icons.Rounded.AttachFile, contentDescription = null, tint = MiuixTheme.colorScheme.primary) },
             title = stringResource(R.string.action_upload_file),
-            summary = stringResource(R.string.main_upload_file_desc),
             onClick = { filePicker.launch(arrayOf("*/*")) }
         )
+    }
+}
+
+@Composable
+private fun RowScope.SyncAction(icon: ImageVector, label: Int, enabled: Boolean, action: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    Card(modifier = Modifier.weight(1f)) {
+        Row(Modifier.fillMaxWidth().background(colors.primary.copy(alpha = .07f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = action)
+            .padding(horizontal = 6.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            val tint = colors.primary.copy(alpha = if (enabled) 1f else .45f)
+            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(label), color = tint, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 

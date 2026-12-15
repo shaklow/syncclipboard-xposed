@@ -15,7 +15,7 @@ An LSPosed/Xposed module that syncs clipboard content between devices via [SyncC
 - **Quick settings tile** — one-tap toggle for auto sync, long-press to open the app
 - **Multiple backends** — SyncClipboard server (SignalR push), WebDAV, S3-compatible
 - **Battery friendly** — retry backoff and optional pauses for screen off, battery saver or mobile data
-- **MIUIX theme** — bottom bar navigation, liquid glass, Monet dynamic colors (seed color / style / spec)
+- **MIUIX theme** — In Settings → Appearance Settings, choose a home cover, extract an accent colour or customise Monet. Adaptive navigation shows a sidebar from 600 dp. You can also pin the bottom bar or sidebar.
 - **Hot reload** — LSPosed API 102: update the module without restarting SystemUI
 
 ## Requirements
@@ -64,4 +64,5 @@ Apache 2.0
 - **[InstallerX-Revived](https://github.com/wxxsfxyzm/InstallerX-Revived)** (GPLv3) — liquid glass bottom bar implementation reference
 - **[MIUIX](https://github.com/Yukon123/Compose-Miuix)** (Apache 2.0) — UI component library and the Monet dynamic color pipeline (`ThemeController`)
 - **[materialKolor](https://github.com/materialkolor/material-kolor)** (Apache 2.0) — Material Color Utilities implementation
+- **[Aster](https://github.com/LyraVoid/Aster)** (GPLv3) — Design reference for the home layout, adaptive navigation and grouped settings
 - **[SukiSU-Ultra](https://github.com/SukiSU-Ultra)** (GPLv3) — UI design reference for the theme settings screen and the key-color palette selection

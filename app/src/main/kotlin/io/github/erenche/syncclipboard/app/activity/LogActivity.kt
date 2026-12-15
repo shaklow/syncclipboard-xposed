@@ -167,17 +167,33 @@ fun LogScreen() {
         "Push" to stringResource(R.string.diag_push_topic), "Upload" to stringResource(R.string.diag_upload),
         "Download" to stringResource(R.string.diag_download), "History" to stringResource(R.string.diag_history_topic),
         "System" to stringResource(R.string.diag_system))
-    AppToolBarListContainer(title = stringResource(R.string.item_log), canBack = true,
+    var filtersOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    AppToolBarListContainer(title = stringResource(R.string.item_log), canBack = true, largeTitle = true,
         onBack = { (context as? android.app.Activity)?.finish() }) {
         item("filters") {
             TextField(value = query, onValueChange = { query = it }, label = stringResource(R.string.log_search_hint),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), singleLine = true)
-            Text(capture, modifier = Modifier.padding(horizontal = 16.dp), fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = .7f))
-            LogFilter(R.string.diag_source, listOf("App", "SystemUI", "Root").associateWith { it }, source) { source = it }
-            LogFilter(R.string.diag_level, mapOf("E" to "Error", "W" to "Warn", "I" to "Info", "D" to "Debug"), level) { level = it }
-            LogFilter(R.string.diag_topic, topics, topic) { topic = it }
+            Card(modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().clickable { filtersOpen = !filtersOpen }.padding(16.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(stringResource(R.string.log_count, lines.size), fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(if (filtersOpen) R.string.diag_collapse else R.string.log_filters),
+                            color = MiuixTheme.colorScheme.primary, fontSize = 14.sp)
+                    }
+                    Text(capture, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurface.copy(alpha = .7f))
+                    val selected = listOf(source, level, topics[topic].orEmpty()).filter { it.isNotBlank() }
+                    if (!filtersOpen && selected.isNotEmpty()) Text(selected.joinToString(" · "),
+                        color = MiuixTheme.colorScheme.primary, fontSize = 13.sp)
+                }
+                androidx.compose.animation.AnimatedVisibility(visible = filtersOpen) {
+                    Column(Modifier.padding(bottom = 12.dp)) {
+                        LogFilter(R.string.diag_source, listOf("App", "SystemUI", "Root").associateWith { it }, source) { source = it }
+                        LogFilter(R.string.diag_level, mapOf("E" to "Error", "W" to "Warn", "I" to "Info", "D" to "Debug"), level) { level = it }
+                        LogFilter(R.string.diag_topic, topics, topic) { topic = it }
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(text = stringResource(R.string.action_refresh), onClick = { load() }, modifier = Modifier.weight(1f))
                 TextButton(text = stringResource(R.string.log_export), onClick = { export() }, modifier = Modifier.weight(1f))

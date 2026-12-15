@@ -4,6 +4,10 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import androidx.annotation.StringRes
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,7 +67,25 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 class SettingsActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SettingsScreen() }
+        val section = SettingsPage.entries.find { it.name == intent.getStringExtra("section") }
+        setContent {
+            if (section == null) SettingsScreen()
+            else AppToolBarListContainer(title = stringResource(section.title), canBack = true, onBack = { finish() }) {
+                item {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        when (section) {
+                            SettingsPage.Language -> LanguageCard(this@SettingsActivity, this@SettingsActivity)
+                            SettingsPage.Sync -> SyncSettingsCard(this@SettingsActivity)
+                            SettingsPage.Compatibility -> CompatibilitySettingsCard(this@SettingsActivity)
+                            SettingsPage.History -> HistorySettingsCard()
+                            SettingsPage.Logging -> LoggingSettingsCard(this@SettingsActivity)
+                            SettingsPage.Save -> AutoSaveSettingsCard(this@SettingsActivity)
+                            SettingsPage.Storage -> StorageSettingsCard(this@SettingsActivity)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -94,91 +116,74 @@ fun SettingsScreen(
     val activity = context as? Activity
 
     AppToolBarListContainer(
+        largeTitle = true,
         title = stringResource(R.string.activity_settings),
         canBack = canBack,
         onBack = { activity?.finish() },
         bottomPadding = bottomPadding
     ) {
-        // 1. 主题设置入口（模式 / Monet 配色 / 底栏样式均在主题页内）
-        item("theme") {
-            SettingsSection(R.string.setting_theme_settings) {
+        item("appearance") {
+            SettingsSection(R.string.appearance_group) {
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    ArrowPreference(
-                        title = stringResource(R.string.setting_theme),
-                        summary = themeSummary(context),
-                        onClick = {
-                            context.startActivity(Intent(context, ThemeSettingsActivity::class.java))
-                        }
-                    )
+                    SettingEntry(R.string.setting_theme_settings, Icons.Rounded.Palette, themeSummary(context)) {
+                        context.startActivity(Intent(context, ThemeSettingsActivity::class.java))
+                    }
+                    PageEntry(SettingsPage.Language)
                 }
             }
         }
-
-        // 2. 语言切换
-        item("language") {
-            SettingsSection(R.string.setting_language_settings) {
-                LanguageCard(context, activity)
-            }
-        }
-
-        // 3. 同步设置（含后台子开关）
-        item("sync") {
-            SettingsSection(R.string.setting_sync_settings) {
-                SyncSettingsCard(context)
-            }
-        }
-
-        // 4. 兼容性设置
-        item("compatibility") {
-            SettingsSection(R.string.setting_compatibility_settings) {
-                CompatibilitySettingsCard(context)
-            }
-        }
-
-        // 5. 历史记录设置
-        item("history") {
-            SettingsSection(R.string.setting_history_settings) {
-                HistorySettingsCard()
-            }
-        }
-
-        // 6. 日志设置
-        item("logging") {
-            SettingsSection(R.string.setting_logging_settings) {
-                LoggingSettingsCard(context)
-            }
-        }
-
-        // 7. 自动保存设置
-        item("auto_save") {
-            SettingsSection(R.string.setting_auto_save_settings) {
-                AutoSaveSettingsCard(context)
-            }
-        }
-
-        // 8. 存储清理（缓存 + 引擎数据）
-        item("cache") {
-            SettingsSection(R.string.setting_storage_settings) {
-                StorageSettingsCard(context)
-            }
-        }
-
-        // 9. 关于
-        item("about") {
-            SettingsSection(R.string.setting_about_settings) {
+        item("services") {
+            SettingsSection(R.string.service_group) {
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    ArrowPreference(
-                        title = stringResource(R.string.item_about_app),
-                        summary = stringResource(R.string.item_about_app_summary),
-                        onClick = {
-                            context.startActivity(Intent(context, AboutActivity::class.java))
-                        }
-                    )
+                    PageEntry(SettingsPage.Sync)
+                    PageEntry(SettingsPage.History)
+                    PageEntry(SettingsPage.Save)
+                    PageEntry(SettingsPage.Storage)
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+        item("more") {
+            SettingsSection(R.string.other_group) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    PageEntry(SettingsPage.Compatibility)
+                    PageEntry(SettingsPage.Logging)
+                    SettingEntry(R.string.item_about_app, Icons.Rounded.Info) {
+                        context.startActivity(Intent(context, AboutActivity::class.java))
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
+}
+
+private enum class SettingsPage(@param:StringRes val title: Int, val icon: ImageVector) {
+    Language(R.string.setting_language_settings, Icons.Rounded.Language),
+    Sync(R.string.setting_sync_settings, Icons.Rounded.Sync),
+    Compatibility(R.string.setting_compatibility_settings, Icons.Rounded.Extension),
+    History(R.string.setting_history_settings, Icons.Rounded.History),
+    Logging(R.string.setting_logging_settings, Icons.Rounded.Article),
+    Save(R.string.setting_auto_save_settings, Icons.Rounded.SaveAlt),
+    Storage(R.string.setting_storage_settings, Icons.Rounded.Storage)
+}
+
+@Composable
+private fun PageEntry(page: SettingsPage) {
+    val context = LocalContext.current
+    SettingEntry(page.title, page.icon) {
+        context.startActivity(Intent(context, SettingsActivity::class.java).putExtra("section", page.name))
+    }
+}
+
+@Composable
+private fun SettingEntry(@StringRes title: Int, icon: ImageVector, summary: String? = null, onClick: () -> Unit) {
+    val tint = MiuixTheme.colorScheme.primary
+    ArrowPreference(title = stringResource(title), summary = summary, onClick = onClick, startAction = {
+        Box(Modifier.size(34.dp).background(tint.copy(alpha = .10f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center) {
+            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        }
+    })
 }
 
 @Composable
@@ -257,9 +262,17 @@ fun LanguageCard(context: android.content.Context, activity: Activity?) {
 }
 
 // ─── 同步设置（含后台子开关与轮询设置）─────────────────────────────
+internal fun AppConfig.withAutoSync(enabled: Boolean): AppConfig {
+    val bothOff = !enableBackgroundUpload && !enableBackgroundDownload
+    return copy(
+        enableAutoSync = enabled,
+        enableBackgroundUpload = enabled && (bothOff || enableBackgroundUpload),
+        enableBackgroundDownload = enabled && (bothOff || enableBackgroundDownload)
+    )
+}
+
 @Composable
-fun SyncSettingsCard(context: android.content.Context) {
-    // 响应式配置：服务器切换等外部修改实时刷新本卡片
+internal fun rememberSyncSettings(context: android.content.Context): AppConfig {
     var config by remember { mutableStateOf(Prefs.loadConfig(context)) }
     DisposableEffect(context) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -269,6 +282,22 @@ fun SyncSettingsCard(context: android.content.Context) {
         onDispose { Prefs.unregisterConfigListener(context, listener) }
     }
 
+    return config
+}
+
+@Composable
+internal fun HomeSyncSwitch(config: AppConfig) {
+    val context = LocalContext.current
+    SwitchPreference(
+        checked = config.enableAutoSync,
+        title = stringResource(R.string.setting_auto_sync),
+        onCheckedChange = { ConfigSyncCoordinator.save(context, Prefs.loadConfig(context).withAutoSync(it)) }
+    )
+}
+
+@Composable
+fun SyncSettingsCard(context: android.content.Context) {
+    val config = rememberSyncSettings(context)
     val autoSync = config.enableAutoSync
     val bgUpload = config.enableBackgroundUpload
     val bgDownload = config.enableBackgroundDownload
@@ -298,7 +327,7 @@ fun SyncSettingsCard(context: android.content.Context) {
     }
 
     fun pushConfig(newConfig: AppConfig) {
-        if (io.github.erenche.syncclipboard.app.ConfigSyncCoordinator.save(context, newConfig)) config = newConfig
+        ConfigSyncCoordinator.save(context, newConfig)
     }
 
     // 运行时权限申请 launcher（RECEIVE_SMS 是危险权限，需要运行时申请）
@@ -309,18 +338,6 @@ fun SyncSettingsCard(context: android.content.Context) {
             pushConfig(config.copy(enableSmsUpload = true))
         }
         // 拒绝时保持开关关闭
-    }
-
-    // 总开关：关闭→子开关一并关闭；打开→若两个子开关都关则默认都开
-    fun toggleAutoSync(enabled: Boolean) {
-        if (enabled) {
-            val restoreUpload = bgUpload || bgDownload
-            val newUpload = if (restoreUpload) bgUpload else true
-            val newDownload = if (restoreUpload) bgDownload else true
-            pushConfig(config.copy(enableAutoSync = true, enableBackgroundUpload = newUpload, enableBackgroundDownload = newDownload))
-        } else {
-            pushConfig(config.copy(enableAutoSync = false, enableBackgroundUpload = false, enableBackgroundDownload = false))
-        }
     }
 
     // 子开关：当两个子开关都被关闭时，总开关自动关闭（双向联动）
@@ -385,7 +402,7 @@ fun SyncSettingsCard(context: android.content.Context) {
             checked = autoSync,
             title = stringResource(R.string.setting_auto_sync),
             summary = stringResource(R.string.setting_auto_sync_summary),
-            onCheckedChange = { toggleAutoSync(it) }
+            onCheckedChange = { pushConfig(config.withAutoSync(it)) }
         )
         AnimatedVisibility(
             visible = autoSync,

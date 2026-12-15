@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
 import androidx.core.content.ContextCompat
 import android.graphics.BitmapFactory
@@ -440,6 +441,7 @@ fun HistoryScreen(
     // ─── UI ──────────────────────────────────────────────────────
 
     AppToolBarListContainer(
+        largeTitle = true,
         title = if (selectionMode)
             stringResource(R.string.history_selected_count, selectedIds.size)
         else
@@ -832,7 +834,7 @@ private fun SwipeableHistoryCard(
     active: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = RoundedCornerShape(22.dp)
     // 长文本展开状态
     var expanded by remember(item.id) { mutableStateOf(false) }
 
@@ -1063,13 +1065,15 @@ private fun HistoryItemRow(
         startAction = {
             Box(
                 modifier = Modifier
-                    .padding(end = 4.dp)
-                    .wrapContentSize(),
+                    .padding(end = 6.dp)
+                    .background(typeLabelColor.copy(alpha = .10f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = typeLabel,
-                    style = MiuixTheme.textStyles.body2,
+                    fontSize = 12.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                     color = typeLabelColor,
                 )
             }
