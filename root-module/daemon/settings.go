@@ -47,7 +47,7 @@ func configCipher(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 func saveSettings(path string, key []byte, r request) error {
-	data, e := json.Marshal(request{Engine: r.Engine, EngineKey: r.EngineKey, Server: r.Server})
+	data, e := json.Marshal(request{Operation: r.Operation, Engine: r.Engine, EngineKey: r.EngineKey, Server: r.Server})
 	if e != nil {
 		return e
 	}
@@ -98,6 +98,24 @@ func loadSettings(path string, key []byte) (request, error) {
 	e = json.Unmarshal(raw, &r)
 	return r, e
 }
+
+// Called under configMu. v0.3.0 omitted the operation when sealing settings.
+// Keep unmarked bindings compatible with older hooks until bridgeState confirms ownership.
+func (d *syncDaemon) restoreSaved(r request) {
+	if r.Engine == nil || !r.Engine.Native || (!engineKeyPattern.MatchString(r.EngineKey) && (r.Engine.Enabled || r.EngineKey != "local")) {
+		return
+	}
+	d.revision = r.Engine.Revision
+	d.configured = true
+	if r.Operation == "appBind" || r.Operation == "" {
+		d.binding = &r
+		d.runBound(!r.Engine.Policy)
+		wake(d.changed)
+	} else if r.Engine.Enabled && !r.Engine.Policy {
+		d.activate(r)
+	}
+}
+
 func (d *syncDaemon) restore() {
 	for {
 		d.configMu.Lock()
@@ -108,16 +126,8 @@ func (d *syncDaemon) restore() {
 		key, err := appKey()
 		if err == nil {
 			r, e := loadSettings(d.configPath, key)
-			if e == nil && r.Operation == "appBind" && r.Engine != nil && r.Engine.Native {
-				d.binding = &r
-				d.revision = r.Engine.Revision
-				d.configured = true
-				d.runBound(!r.Engine.Policy)
-				wake(d.changed)
-			} else if e == nil && r.Engine != nil && r.Engine.Enabled && r.Engine.Native && !r.Engine.Policy {
-				d.revision = r.Engine.Revision
-				d.activate(r)
-				d.configured = true
+			if e == nil {
+				d.restoreSaved(r)
 			}
 			d.configMu.Unlock()
 			return
@@ -136,7 +146,7 @@ func (d *syncDaemon) configure(r request) response {
 		return response{Error: "Outdated configuration"}
 	}
 	if d.binding != nil {
-		if r.Operation != "appApply" || r.Engine.Enabled {
+		if d.binding.Operation == "appBind" && (r.Operation != "appApply" || r.Engine.Enabled) {
 			return response{Error: "App owns this binding"}
 		}
 		d.binding = nil

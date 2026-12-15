@@ -49,6 +49,14 @@ func (d *syncDaemon) bridgeState(r request) response {
 	if d.binding == nil || r.Engine == nil || r.EngineKey != d.binding.EngineKey || r.Engine.Revision != d.revision {
 		return response{Error: "Waiting for current app settings"}
 	}
+	if d.binding.Operation == "" {
+		d.binding.Operation = "appBind"
+		if d.configPath != "" {
+			if key, err := appKey(); err == nil {
+				_ = saveSettings(d.configPath, key, *d.binding)
+			}
+		}
+	}
 	reply := d.runBound(r.Engine.Enabled)
 	if st := reply.Engine; st != nil {
 		for len(st.Events) > 0 && st.Events[0].ID <= r.AfterEvent {

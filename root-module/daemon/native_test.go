@@ -304,3 +304,38 @@ func TestVerifyChecksAccountAndAsset(t *testing.T) {
 	verify(key, true)
 	verify(strings.Repeat("f", 64), false)
 }
+
+func TestRestartRestoresBridgeOwnership(t *testing.T) {
+	for _, op := range []string{"", "appBind"} {
+		for _, enabled := range []bool{true, false} {
+			d := fixture(t)
+			path := filepath.Join(t.TempDir(), "settings.bin")
+			secret := make([]byte, 32)
+			r := request{Operation: op, EngineKey: strings.Repeat("a", 64), Engine: &engineSettings{Native: true, Revision: 20, Policy: true, Enabled: enabled}}
+			if err := saveSettings(path, secret, r); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := loadSettings(path, secret)
+			if err != nil || saved.Operation != op {
+				t.Fatal("lost binding operation")
+			}
+			d.restoreSaved(saved)
+			if d.active != nil {
+				t.Fatal("resumed without Android policy")
+			}
+			cmd := request{EngineKey: r.EngineKey, Engine: &engineSettings{Revision: 19}}
+			if d.bridgeState(cmd).Error == "" {
+				t.Fatal("stale hook accepted")
+			}
+			cmd.Engine.Revision = 20
+			cmd.Engine.Enabled = !enabled
+			st := d.bridgeState(cmd)
+			if st.Engine == nil || st.Engine.Session != 0 || d.binding.Operation != "appBind" || d.binding.Engine.Enabled != enabled {
+				t.Fatal("wrong restored state")
+			}
+			if d.configure(request{Operation: "engineSync", Engine: r.Engine, EngineKey: r.EngineKey}).Error == "" {
+				t.Fatal("legacy hook replaced app binding")
+			}
+		}
+	}
+}
