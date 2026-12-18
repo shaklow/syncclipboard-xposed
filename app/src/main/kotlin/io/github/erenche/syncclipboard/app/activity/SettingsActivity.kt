@@ -70,19 +70,25 @@ class SettingsActivity : BaseActivity() {
         val section = SettingsPage.entries.find { it.name == intent.getStringExtra("section") }
         setContent {
             if (section == null) SettingsScreen()
-            else AppToolBarListContainer(title = stringResource(section.title), canBack = true, onBack = { finish() }) {
-                item {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        when (section) {
-                            SettingsPage.Language -> LanguageCard(this@SettingsActivity, this@SettingsActivity)
-                            SettingsPage.Sync -> SyncSettingsCard(this@SettingsActivity)
-                            SettingsPage.Compatibility -> CompatibilitySettingsCard(this@SettingsActivity)
-                            SettingsPage.History -> HistorySettingsCard()
-                            SettingsPage.Logging -> LoggingSettingsCard(this@SettingsActivity)
-                            SettingsPage.Save -> AutoSaveSettingsCard(this@SettingsActivity)
-                            SettingsPage.Storage -> StorageSettingsCard(this@SettingsActivity)
-                        }
-                    }
+            else SettingsDetail(section) { finish() }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsDetail(section: SettingsPage, back: () -> Unit) {
+    val activity = checkNotNull(androidx.activity.compose.LocalActivity.current)
+    AppToolBarListContainer(title = stringResource(section.title), canBack = true, onBack = back) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                when (section) {
+                    SettingsPage.Language -> LanguageCard(activity, activity)
+                    SettingsPage.Sync -> SyncSettingsCard(activity)
+                    SettingsPage.Compatibility -> CompatibilitySettingsCard(activity)
+                    SettingsPage.History -> HistorySettingsCard()
+                    SettingsPage.Logging -> LoggingSettingsCard(activity)
+                    SettingsPage.Save -> AutoSaveSettingsCard(activity)
+                    SettingsPage.Storage -> StorageSettingsCard(activity)
                 }
             }
         }
@@ -114,6 +120,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val openPage = pageLauncher()
 
     AppToolBarListContainer(
         largeTitle = true,
@@ -126,7 +133,7 @@ fun SettingsScreen(
             SettingsSection(R.string.appearance_group) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     SettingEntry(R.string.setting_theme_settings, Icons.Rounded.Palette, themeSummary(context)) {
-                        context.startActivity(Intent(context, ThemeSettingsActivity::class.java))
+                        openPage(Intent(context, ThemeSettingsActivity::class.java))
                     }
                     PageEntry(SettingsPage.Language)
                 }
@@ -148,7 +155,7 @@ fun SettingsScreen(
                     PageEntry(SettingsPage.Compatibility)
                     PageEntry(SettingsPage.Logging)
                     SettingEntry(R.string.item_about_app, Icons.Rounded.Info) {
-                        context.startActivity(Intent(context, AboutActivity::class.java))
+                        openPage(Intent(context, AboutActivity::class.java))
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -157,7 +164,7 @@ fun SettingsScreen(
     }
 }
 
-private enum class SettingsPage(@param:StringRes val title: Int, val icon: ImageVector) {
+internal enum class SettingsPage(@param:StringRes val title: Int, val icon: ImageVector) {
     Language(R.string.setting_language_settings, Icons.Rounded.Language),
     Sync(R.string.setting_sync_settings, Icons.Rounded.Sync),
     Compatibility(R.string.setting_compatibility_settings, Icons.Rounded.Extension),
@@ -169,9 +176,10 @@ private enum class SettingsPage(@param:StringRes val title: Int, val icon: Image
 
 @Composable
 private fun PageEntry(page: SettingsPage) {
+    val openPage = pageLauncher()
     val context = LocalContext.current
     SettingEntry(page.title, page.icon) {
-        context.startActivity(Intent(context, SettingsActivity::class.java).putExtra("section", page.name))
+        openPage(Intent(context, SettingsActivity::class.java).putExtra("section", page.name))
     }
 }
 

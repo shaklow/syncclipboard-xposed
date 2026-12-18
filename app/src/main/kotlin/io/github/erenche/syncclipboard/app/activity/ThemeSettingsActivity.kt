@@ -28,7 +28,7 @@ class ThemeSettingsActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             if (intent.getBooleanExtra("colours", false)) ColourScreen { finish() }
-            else ThemeSettingsScreen()
+            else PageHost { ThemeSettingsScreen() }
         }
     }
 }
@@ -39,7 +39,7 @@ fun ThemeSettingsScreen(
     canBack: Boolean = true,
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val openPage = pageLauncher()
 
     val modeItems = listOf(
         stringResource(R.string.option_theme_system),
@@ -52,7 +52,7 @@ fun ThemeSettingsScreen(
     AppToolBarListContainer(
         title = stringResource(R.string.setting_theme_settings),
         canBack = canBack,
-        onBack = { activity?.finish() },
+        onBack = pageBack(),
         bottomPadding = bottomPadding,
     ) {
         item("cover") { CoverPreferences() }
@@ -79,7 +79,7 @@ fun ThemeSettingsScreen(
                 top.yukonga.miuix.kmp.preference.ArrowPreference(
                     title = stringResource(R.string.palette_screen), summary = themeSummary(context),
                     onClick = {
-                        context.startActivity(android.content.Intent(context, ThemeSettingsActivity::class.java)
+                        openPage(android.content.Intent(context, ThemeSettingsActivity::class.java)
                             .putExtra("colours", true))
                     }
                 )
@@ -98,6 +98,12 @@ fun ThemeSettingsScreen(
                     summary = stringResource(R.string.panorama_hint),
                     checked = UiState.panorama,
                     onCheckedChange = { UiState.setPanoramaMode(context, it) }
+                )
+                if (android.os.Build.VERSION.SDK_INT >= 34) OverlayDropdownPreference(
+                    title = stringResource(R.string.predict_back),
+                    items = listOf(stringResource(R.string.back_system), stringResource(R.string.back_continuity)),
+                    selectedIndex = if (UiState.asterBack) 1 else 0,
+                    onSelectedIndexChange = { UiState.updateAsterBack(context, it == 1) }
                 )
                 if (!UiState.panorama) OverlayDropdownPreference(
                     title = stringResource(R.string.nav_placement),

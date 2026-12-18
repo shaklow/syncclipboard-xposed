@@ -149,6 +149,7 @@ fun HistoryScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val activity = context as? Activity
+    val openPage = pageLauncher()
     val scope = rememberCoroutineScope()
 
     var items by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
@@ -191,8 +192,8 @@ fun HistoryScreen(
     }
 
     // 大图模式下优先关闭大图；多选模式下按返回键先退出多选，而非结束页面。
-    BackHandler(enabled = expandedImage != null) { expandedImage = null }
-    BackHandler(enabled = expandedImage == null && selectionMode) { selectedIds = emptySet() }
+    BackHandler(enabled = active && expandedImage != null) { expandedImage = null }
+    BackHandler(enabled = active && expandedImage == null && selectionMode) { selectedIds = emptySet() }
 
     fun toggleSelect(id: String) {
         selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
@@ -598,7 +599,7 @@ fun HistoryScreen(
                                         onSelectedIndexChange = { selectedIdx ->
                                             showHistoryMenu = false
                                             when (selectedIdx) {
-                                                0 -> context.startActivity(
+                                                0 -> openPage(
                                                     Intent(context, TransferActivity::class.java)
                                                 )
                                                 1 -> {

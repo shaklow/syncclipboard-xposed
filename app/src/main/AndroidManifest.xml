@@ -25,6 +25,7 @@
 
     <application
         android:name=".SyncClipboardApp"
+        android:enableOnBackInvokedCallback="true"
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -92,6 +93,8 @@
         <activity
             android:name=".activity.AboutActivity"
             android:label="@string/activity_about" />
+
+        <activity android:name=".activity.CoverEditorActivity" android:exported="false" />
 
         <activity
             android:name=".activity.ThemeSettingsActivity"

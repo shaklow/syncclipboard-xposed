@@ -100,7 +100,7 @@ private fun SceneCover(config: AppConfig, photo: Bitmap?, tools: @Composable () 
     val context = LocalContext.current
     val colors = MiuixTheme.colorScheme
     Box(modifier.clip(RoundedCornerShape(22.dp))) {
-        CoverArt(Modifier.matchParentSize(), photo)
+        CoverArt(Modifier.matchParentSize().measureCover(), photo)
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { UiState.toggleSceneRail(context) },
@@ -118,6 +118,7 @@ private fun SceneCover(config: AppConfig, photo: Bitmap?, tools: @Composable () 
 
 @Composable
 private fun SceneRail(visibility: State<Float>, select: (Int) -> Unit, tall: Boolean) {
+    val openPage = pageLauncher()
     val context = LocalContext.current
     Column(
         Modifier.width(62.dp).fillMaxHeight().graphicsLayer {
@@ -153,7 +154,7 @@ private fun SceneRail(visibility: State<Float>, select: (Int) -> Unit, tall: Boo
             if (index != 0) RailAction(tab) { select(index) }
         }
         RailAction(BottomTab(R.string.setting_theme_settings, Icons.Rounded.Palette)) {
-            context.startActivity(Intent(context, ThemeSettingsActivity::class.java))
+            openPage(Intent(context, ThemeSettingsActivity::class.java))
         }
     }
 }

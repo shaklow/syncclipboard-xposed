@@ -1,6 +1,5 @@
 package io.github.erenche.syncclipboard.app.activity
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -79,7 +78,6 @@ private val referenceProjects = listOf(
 fun OpenSourceLicensesScreen() {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val activity = context as? Activity
 
     // shell 插件生成的依赖许可清单（资源在 apk 内，resource id 跨模块用 getIdentifier 获取）
     val rawId = remember {
@@ -131,7 +129,7 @@ fun OpenSourceLicensesScreen() {
     AppToolBarListContainer(
         title = stringResource(R.string.about_open_source_licenses),
         canBack = true,
-        onBack = { activity?.finish() },
+        onBack = pageBack(),
     ) {
         // ── 全部条目（参考项目 + 依赖许可，字母序）────────────
         entries.forEach { entry ->

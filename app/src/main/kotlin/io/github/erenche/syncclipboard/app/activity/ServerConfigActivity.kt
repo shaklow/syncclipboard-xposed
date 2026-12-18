@@ -86,7 +86,7 @@ class ServerConfigActivity : BaseActivity() {
  * 同时继续把配置推送给 SystemUI 中的同步引擎。
  */
 @Composable
-private fun ServerEditHost(
+internal fun ServerEditHost(
     serverIndex: Int,
     onFinished: (changed: Boolean) -> Unit,
 ) {
@@ -177,12 +177,12 @@ fun ServerConfigScreen(
         }
     }
 
+    val pages = LocalPages.current
     fun openEditor(index: Int) {
-        editLauncher.launch(
-            Intent(context, ServerConfigActivity::class.java).apply {
-                putExtra(ServerConfigActivity.EXTRA_SERVER_INDEX, index)
-            }
-        )
+        val intent = Intent(context, ServerConfigActivity::class.java).putExtra(ServerConfigActivity.EXTRA_SERVER_INDEX, index)
+        if (pages == null || !io.github.erenche.syncclipboard.app.util.UiState.asterBack || !pages.openPage(intent)) {
+            editLauncher.launch(intent)
+        }
     }
 
     LaunchedEffect(Unit) { io.github.erenche.syncclipboard.app.ConfigSyncCoordinator.retry() }

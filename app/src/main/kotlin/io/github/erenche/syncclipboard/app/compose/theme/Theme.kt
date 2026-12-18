@@ -3,10 +3,11 @@ package io.github.erenche.syncclipboard.app.compose.theme
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowInsetsControllerCompat
 import io.github.erenche.syncclipboard.app.util.AppThemeUtils
@@ -16,6 +17,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
+
+private val LocalAppTheme = staticCompositionLocalOf { false }
 
 object CurrentThemeConfigs {
     var isDark: Boolean = false
@@ -37,7 +40,11 @@ object CurrentThemeConfigs {
  */
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
-    val context = LocalContext.current
+    // A page preview shares its host's palette and system bar appearance.
+    if (LocalAppTheme.current) {
+        content()
+        return
+    }
     val view = LocalView.current
     val activity = view.context as? Activity
     val dark = resolveDarkMode()
@@ -86,7 +93,7 @@ fun AppTheme(content: @Composable () -> Unit) {
         controller = controller,
         content = {
             CurrentThemeConfigs.primary = MiuixTheme.colorScheme.primary
-            content()
+            CompositionLocalProvider(LocalAppTheme provides true, content = content)
         }
     )
 }

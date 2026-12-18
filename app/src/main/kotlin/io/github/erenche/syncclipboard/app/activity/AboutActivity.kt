@@ -34,7 +34,7 @@ class AboutActivity : BaseActivity() {
 @Composable
 fun AboutScreen() {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val openPage = pageLauncher()
 
     val versionName: String = remember {
         try {
@@ -48,7 +48,7 @@ fun AboutScreen() {
     AppToolBarListContainer(
         title = stringResource(R.string.activity_about),
         canBack = true,
-        onBack = { activity?.finish() }
+        onBack = pageBack()
     ) {
         // 版本信息
         item("version") {
@@ -141,7 +141,7 @@ fun AboutScreen() {
                     title = stringResource(R.string.about_open_source_licenses),
                     summary = stringResource(R.string.about_open_source_licenses_summary),
                     onClick = {
-                        context.startActivity(
+                        openPage(
                             Intent(context, OpenSourceLicensesActivity::class.java)
                         )
                     }

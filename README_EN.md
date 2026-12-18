@@ -18,6 +18,8 @@ An LSPosed/Xposed module that syncs clipboard content between devices via [SyncC
 - **Panorama home** — The clock and shortcuts sit on a collapsible rail. In Settings → Appearance Settings → Colours, choose the system palette, home wallpaper or a custom colour. Turn off Panorama to use bottom, side or adaptive navigation.
 - **Hot reload** — LSPosed API 102: update the module without restarting SystemUI
 
+In Settings → Appearance Settings, choose a home cover and drag, pinch or use the zoom slider to frame it. Save applies the crop. Adjust crop reopens the local copy without changing the original photo. On Android 14 or later, choose System default or Continuity under Predictive back style. Newly opened in-app pages use the selected style. Continuity slides, scales and fades both pages as you swipe. Slide back to cancel.
+
 ## Requirements
 
 - Android 10+ (API 29+)
@@ -37,7 +39,7 @@ Both modes share the clipboard and device monitors. Switching modes closes the p
 
 Update the module before installing the matching APK. On first use, the module imports existing history and available files per server. After verification, the hook removes the migrated databases and caches. Standard mode uses a separate Room database and does not retrieve migrated local history automatically. Uninstalling the Root module erases its private data. Check that uploads and deletions have finished first.
 
-SyncClipboard Server supports SignalR and history sync, including updates from server v3.3.5. WebDAV and S3 use polling. For Tencent COS, enter the regional endpoint without the bucket name, specify the bucket including its APPID, and turn off **Force Path Style**. Check this switch on existing configurations before testing.
+SyncClipboard Server supports SignalR and history sync, including updates from server v3.3.5. WebDAV and S3 use polling.
 
 Expand the home status card to check the daemon version, server, SignalR, history and pending operations. Filter logs by source, severity or feature. Success events require Info or Debug logging. Review exports before sharing.
 

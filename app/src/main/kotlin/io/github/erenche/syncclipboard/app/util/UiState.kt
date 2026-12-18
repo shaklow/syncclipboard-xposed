@@ -18,6 +18,14 @@ object UiState {
     private const val KEY_FLOATING_BOTTOM_BAR = "ui_floating_bottom_bar"
     private const val KEY_BOTTOM_BAR_BLUR = "ui_bottom_bar_blur"
 
+    var asterBack by mutableStateOf(false)
+        private set
+
+    fun updateAsterBack(context: Context, enabled: Boolean) {
+        context.defaultSharedPreferences.editCommit { putBoolean("aster_back_style", enabled) }
+        asterBack = enabled
+    }
+
     var panorama by mutableStateOf(true)
         private set
     var sceneRail by mutableStateOf(true)
@@ -53,11 +61,9 @@ object UiState {
     var bottomBarBlur by mutableStateOf(true)
         private set
 
-    /** 服务器编辑页打开中（此时主页底栏隐藏、禁用滑动切换） */
-    var serverEditing by mutableStateOf(false)
-
     /** 从 SharedPreferences 同步最新值。 */
     fun sync(context: Context) {
+        asterBack = context.defaultSharedPreferences.getBoolean("aster_back_style", false)
         panorama = context.defaultSharedPreferences.getBoolean("home_panorama", true)
         sceneRail = context.defaultSharedPreferences.getBoolean("home_rail", true)
         navigation = context.defaultSharedPreferences.getInt("navigation_mode", 0).coerceIn(0, 2)

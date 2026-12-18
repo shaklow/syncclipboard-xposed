@@ -1,6 +1,5 @@
 package io.github.erenche.syncclipboard.app.activity
 
-import android.app.Activity
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -43,7 +42,6 @@ class TransferActivity : BaseActivity() {
 @Composable
 fun TransferScreen() {
     val context = LocalContext.current
-    val activity = context as? Activity
     val tasks by HistoryTransferQueue.tasks.collectAsState()
 
     val hasActive = tasks.any { it.state == TransferState.PENDING || it.state == TransferState.DOWNLOADING }
@@ -57,7 +55,7 @@ fun TransferScreen() {
     AppToolBarListContainer(
         title = stringResource(R.string.activity_transfer),
         canBack = true,
-        onBack = { activity?.finish() },
+        onBack = pageBack(),
         actions = {
             if (hasActive) {
                 TextButton(

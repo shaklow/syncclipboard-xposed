@@ -115,7 +115,7 @@ internal fun StatusCard(viewModel: MainViewModel, config: AppConfig, showCover: 
     Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth()
         .clickable(enabled = data != null) { expanded = !expanded }.animateContentSize()) {
         if (showCover) Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))) {
-            CoverArt(Modifier.fillMaxWidth().height(162.dp))
+            CoverArt(Modifier.fillMaxWidth().height(162.dp).measureCover())
             ServerBadge(config, Modifier.align(Alignment.BottomStart))
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) {

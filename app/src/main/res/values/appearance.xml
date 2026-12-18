@@ -32,4 +32,13 @@
     <string name="source_original">Default MIUIX colours</string>
     <string name="color_options">Palette options</string>
     <string name="hex_colour">Hex colour (#RRGGBB)</string>
+    <string name="predict_back">Predictive back style</string>
+    <string name="back_system">System default</string>
+    <string name="back_continuity">Continuity</string>
+    <string name="crop_title">Adjust wallpaper</string>
+    <string name="crop_edit">Adjust crop</string>
+    <string name="crop_hint">Drag to reposition. Pinch or use the slider to zoom.</string>
+    <string name="crop_zoom">Zoom</string>
+    <string name="crop_reset">Reset</string>
+    <string name="crop_saving">Saving…</string>
 </resources>

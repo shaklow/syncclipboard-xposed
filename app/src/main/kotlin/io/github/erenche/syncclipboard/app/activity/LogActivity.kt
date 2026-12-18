@@ -169,7 +169,7 @@ fun LogScreen() {
         "System" to stringResource(R.string.diag_system))
     var filtersOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     AppToolBarListContainer(title = stringResource(R.string.item_log), canBack = true, largeTitle = true,
-        onBack = { (context as? android.app.Activity)?.finish() }) {
+        onBack = pageBack()) {
         item("filters") {
             TextField(value = query, onValueChange = { query = it }, label = stringResource(R.string.log_search_hint),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

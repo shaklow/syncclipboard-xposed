@@ -10,13 +10,16 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -215,12 +218,20 @@ fun MainScreen(viewModel: MainViewModel) {
         onDispose { context.unregisterReceiver(receiver) }
     }
 
+    MainTabs(viewModel)
+}
+
+@Composable
+private fun MainTabs(viewModel: MainViewModel) {
     val panorama = UiState.panorama
     val floatingBar = panorama || UiState.floatingBottomBar
     // 液态玻璃：仅悬浮底栏生效
     val barBlur = UiState.bottomBarBlur && isRenderEffectSupported()
-    // 服务器编辑页打开时隐藏底栏并禁用滑动切换
-    val serverEditing = UiState.serverEditing
+    // Keep the pager and navigation chrome outside the transition. Previewing a previous
+    // destination must not start a second gesture handler or move the floating bar with it.
+    val pages = rememberNavController()
+    val top by pages.currentBackStackEntryAsState()
+    val onTabs = top?.destination?.route == "root"
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { bottomTabs.size })
     val mainState = rememberMainPagerState(pagerState)
@@ -233,9 +244,30 @@ fun MainScreen(viewModel: MainViewModel) {
         mainState.animateToPage(index)
     }
 
-    // 非 Home tab 按返回键回到主页
-    BackHandler(enabled = mainState.selectedPage != 0) {
-        selectTab(0)
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val predictive = UiState.asterBack && android.os.Build.VERSION.SDK_INT >= 34
+    val back = remember { Animatable(0f) }
+    val canGoHome = onTabs && mainState.selectedPage != 0
+    BackHandler(enabled = canGoHome && !predictive) { selectTab(0) }
+    PredictiveBackHandler(enabled = canGoHome && predictive) { events ->
+        try {
+            events.collect { event ->
+                if (!pagerState.isScrollInProgress && !mainState.isNavigating) {
+                    back.snapTo(event.progress.coerceIn(0f, 1f))
+                }
+            }
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            back.animateTo(0f, tween(180))
+            return@PredictiveBackHandler
+        }
+        if (back.value == 0f) {
+            selectTab(0)
+        } else {
+            back.animateTo(1f, tween(190))
+            pagerState.scrollToPage(0)
+            mainState.syncPage()
+            back.snapTo(0f)
+        }
     }
 
     AppTheme {
@@ -250,16 +282,15 @@ fun MainScreen(viewModel: MainViewModel) {
 
         val scene = remember(pagerState, panorama) {
             derivedStateOf {
-                if (panorama) (1f - pagerState.currentPage - pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                if (panorama) maxOf(back.value, (1f - pagerState.currentPage - pagerState.currentPageOffsetFraction).coerceIn(0f, 1f))
                 else 0f
             }
         }
         val bottomBar: @Composable () -> Unit = {
-            // 编辑页打开时底栏整体滑出隐藏
             AnimatedVisibility(
-                visible = !serverEditing,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut()
+                visible = onTabs,
+                enter = fadeIn(),
+                exit = fadeOut()
             ) {
                 if (!floatingBar) {
                 BlurredBar(blurBackdrop) {
@@ -324,41 +355,68 @@ fun MainScreen(viewModel: MainViewModel) {
 
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val rail = !panorama && useSideTabs(UiState.navigation, maxWidth.value)
-            Row(Modifier.fillMaxSize().background(surfaceColor)) {
-                if (rail && !serverEditing) SideTabs(mainState.selectedPage, ::selectTab)
-                Scaffold(
-                    modifier = Modifier.weight(1f),
-                    bottomBar = {
-                        if (!rail && scene.value < 1f) {
-                            Box(Modifier.graphicsLayer {
-                                alpha = 1f - scene.value
-                                translationY = size.height * scene.value
-                            }) { bottomBar() }
-                        }
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                bottomBar = {
+                    if (!rail && scene.value < 1f) {
+                        Box(Modifier.graphicsLayer {
+                            alpha = 1f - scene.value
+                            translationY = size.height * scene.value
+                        }) { bottomBar() }
                     }
-                ) { innerPadding ->
-                    val bottomPad = if (panorama) 88.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        else if (rail) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        else innerPadding.calculateBottomPadding()
-                    Box(modifier = if (blurBackdrop != null) Modifier.layerBackdrop(blurBackdrop) else Modifier) {
-                        HorizontalPager(
-                            state = pagerState,
-                            userScrollEnabled = !serverEditing,
-                            modifier = if (!rail && floatingBar && barBlur) Modifier.layerBackdrop(backdrop) else Modifier,
-                            beyondViewportPageCount = bottomTabs.size - 1,
-                            overscrollEffect = null,
-                        ) { page ->
-                            Box(Modifier.fillMaxSize().graphicsLayer {
-                                val offset = kotlin.math.abs(pagerState.getOffsetDistanceInPages(page)).coerceAtMost(1f)
-                                scaleX = 1f - .035f * offset
-                                scaleY = scaleX
-                                alpha = 1f - .32f * offset
-                            }) {
-                                when (page) {
-                                    0 -> HomeTab(viewModel, bottomPad, scene, ::selectTab)
-                                    1 -> HistoryScreen(bottomPadding = bottomPad, embedded = true, active = mainState.selectedPage == 1)
-                                    2 -> ServerConfigScreen(bottomPadding = bottomPad, canBack = false)
-                                    3 -> SettingsScreen(bottomPadding = bottomPad, canBack = false)
+                }
+            ) { innerPadding ->
+                val bottomPad = if (panorama) 88.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    else if (rail) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    else innerPadding.calculateBottomPadding()
+                val contentLayer = when {
+                    rail -> Modifier
+                    floatingBar && barBlur -> Modifier.layerBackdrop(backdrop)
+                    !floatingBar && blurBackdrop != null -> Modifier.layerBackdrop(blurBackdrop)
+                    else -> Modifier
+                }
+                Box(contentLayer.fillMaxSize().background(surfaceColor)) {
+                    PageHost(pages) {
+                        Row(Modifier.fillMaxSize()) {
+                            if (rail) SideTabs(mainState.selectedPage, ::selectTab)
+                            HorizontalPager(
+                                state = pagerState,
+                                userScrollEnabled = onTabs && back.value == 0f,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                beyondViewportPageCount = bottomTabs.size - 1,
+                                overscrollEffect = null,
+                            ) { page ->
+                                Box(Modifier.fillMaxSize().graphicsLayer {
+                                    val offset = kotlin.math.abs(pagerState.getOffsetDistanceInPages(page)).coerceAtMost(1f)
+                                    scaleX = 1f - .035f * offset
+                                    scaleY = scaleX
+                                    alpha = 1f - .32f * offset
+                                    val progress = back.value
+                                    if (progress > 0f && pagerState.currentPage != 0) {
+                                        when (page) {
+                                            0 -> {
+                                                // Reuse the live home page behind the current tab, skipping intermediate tabs.
+                                                val sign = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f
+                                                translationX = size.width * (sign * pagerState.currentPage - .25f * (1f - progress))
+                                                scaleX = 1f
+                                                scaleY = 1f
+                                                alpha = progress
+                                            }
+                                            pagerState.currentPage -> {
+                                                scaleX = 1f - .10f * progress
+                                                scaleY = scaleX
+                                                alpha = 1f - progress
+                                            }
+                                            else -> alpha = 0f
+                                        }
+                                    }
+                                }) {
+                                    when (page) {
+                                        0 -> HomeTab(viewModel, bottomPad, scene, ::selectTab)
+                                        1 -> HistoryScreen(bottomPadding = bottomPad, embedded = true, active = onTabs && mainState.selectedPage == 1)
+                                        2 -> ServerConfigScreen(bottomPadding = bottomPad, canBack = false)
+                                        3 -> SettingsScreen(bottomPadding = bottomPad, canBack = false)
+                                    }
                                 }
                             }
                         }
@@ -400,6 +458,7 @@ private fun SideTabs(selected: Int, select: (Int) -> Unit) {
 @Composable
 private fun HomeTab(viewModel: MainViewModel, bottomPadding: Dp, scene: State<Float>, select: (Int) -> Unit) {
     val context = LocalContext.current
+    val openPage = pageLauncher()
     val config = rememberSyncSettings(context)
     val isLoadingRemote by viewModel.isLoadingRemote
     val isActive by viewModel.isModuleActive
@@ -480,7 +539,7 @@ private fun HomeTab(viewModel: MainViewModel, bottomPadding: Dp, scene: State<Fl
                     title = stringResource(R.string.item_log),
                     summary = stringResource(R.string.item_log_summary),
                     onClick = {
-                        context.startActivity(Intent(context, LogActivity::class.java))
+                        openPage(Intent(context, LogActivity::class.java))
                     }
                 )
             }
