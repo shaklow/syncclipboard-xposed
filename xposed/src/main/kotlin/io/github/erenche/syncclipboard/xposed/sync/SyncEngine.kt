@@ -943,10 +943,11 @@ class SyncEngine private constructor() {
     ): ClipboardContent? {
         if (clip.itemCount == 0) return null
         val item = clip.getItemAt(0)
-        if (config.useRootNetworkModule && item.uri != null) {
+        if (item.uri != null) {
             val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+            // 无论普通模式还是 Root 联网模式，都跳过本应用发布的 FileProvider URI，防止回环重复采集。
             if (uris.any(ClipboardAttachments::isOwn)) return null
-            if (uris.size > 1) {
+            if (config.useRootNetworkModule && uris.size > 1) {
                 return runCatching { ClipboardAttachments.createGroup(context, uris) }.getOrElse {
                     Logger.warn(TAG, "Could not prepare the clipboard file group")
                     null
@@ -957,6 +958,12 @@ class SyncEngine private constructor() {
         // 优先处理 URI（图片/文件）
         val uri = item.uri
         if (uri != null) {
+            // 校验 URI 是否实际可读：系统/第三方写入的临时或无权读取的 content:// URI
+            // 若继续落库与入队，会以空串 hash 生成无实体文件的僵尸历史并反复重试上传。
+            if (!isUriReadable(context, uri)) {
+                Logger.debug(TAG, "Skipping unreadable clipboard URI")
+                return null
+            }
             val isImage = isImageUri(context, clip.description, uri)
             val type = if (isImage) ClipboardContentType.Image else ClipboardContentType.File
             val fileName = ClipboardAttachments.displayName(context, uri, "file_${System.currentTimeMillis()}")
@@ -1008,6 +1015,13 @@ class SyncEngine private constructor() {
                lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".bmp")
     }
 
+    /** 检查剪贴板附件 URI 是否可被 SystemUI 打开读取（避免不可读临时 URI 写入空 hash 历史）。 */
+    private fun isUriReadable(context: Context, uri: android.net.Uri): Boolean = try {
+        context.contentResolver.openInputStream(uri)?.use { true } == true
+    } catch (_: Exception) {
+        false
+    }
+
     /** 查询 URI 指向文件的大小（字节） */
     private fun queryFileSize(context: Context, uri: android.net.Uri): Long? {
         return try {
@@ -1052,7 +1066,15 @@ class SyncEngine private constructor() {
         scope.launch {
             try {
                 Logger.debug(TAG, "Local clipboard changed: type=${content.type}, hash=${hash.take(12)}, textLength=${content.text.length}, hasData=${content.hasData}")
-                val history = getHistoryService(serverKey)?.addLocalContent(content)
+                val historyService = getHistoryService(serverKey)
+                val history = historyService?.addLocalContent(content)
+                if (content.hasData && historyService != null && history == null) {
+                    Logger.debug(TAG, "Skipping unreadable local attachment")
+                    if (content.type == ClipboardContentType.Group) {
+                        content.fileUri?.let { java.io.File(it).delete() }
+                    }
+                    return@launch
+                }
                 notifyContentChanged()
                 val archived = history?.fileUri?.takeIf { java.io.File(it).isFile }
                 val temporaryGroup = content.type == ClipboardContentType.Group && content.fileUri != null
