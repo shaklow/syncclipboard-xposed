@@ -101,6 +101,15 @@
             android:name=".activity.OpenSourceLicensesActivity"
             android:label="@string/about_open_source_licenses" />
 
+        <!-- 半屏快捷浮窗：由快捷设置磁贴拉起，叠加在当前应用上方，不打断原任务栈 -->
+        <activity
+            android:name=".activity.QuickClipboardSheetActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/Theme.QuickSheet" />
+
         <provider
             android:name=".ClipboardTransferProvider"
             android:authorities="${applicationId}.clipboard-transfer"
@@ -141,6 +150,21 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
+        </service>
+
+        <!-- 快捷设置磁贴：拉起半屏浮窗快速获取/分享远端图片和文件 -->
+        <service
+            android:name=".tile.QuickClipboardTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_clipboard_sheet"
+            android:label="@string/tile_quick_clipboard"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="false" />
         </service>
 
     </application>

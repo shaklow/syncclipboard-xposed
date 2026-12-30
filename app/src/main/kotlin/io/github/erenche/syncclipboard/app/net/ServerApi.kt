@@ -68,7 +68,12 @@ class ServerApi(private val server: ServerConfig) {
     }
 
     /** 下载文件到指定路径，返回文件对象（syncclipboard / webdav：GET /file/{name} + Basic 认证） */
-    fun downloadFile(fileName: String, destFile: File): File? {
+    fun downloadFile(
+        fileName: String,
+        destFile: File,
+        onProgress: ((Float) -> Unit)? = null,
+        isCancelled: () -> Boolean = { false }
+    ): File? {
         return try {
             // URLEncoder 把空格编成 '+', 而 ASP.NET 路由不解码 '+', 需转成 %20
             val encoded = URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")
@@ -76,10 +81,34 @@ class ServerApi(private val server: ServerConfig) {
             conn.requestMethod = "GET"
             if (conn.responseCode in 200..299) {
                 destFile.parentFile?.mkdirs()
-                conn.inputStream.use { input ->
-                    destFile.outputStream().use { output -> input.copyTo(output) }
+                val total = conn.contentLengthLong.takeIf { it > 0 }
+                val tmp = File.createTempFile("dl-", ".part", destFile.parentFile)
+                try {
+                    var copied = 0L
+                    val buffer = ByteArray(64 * 1024)
+                    conn.inputStream.use { input ->
+                        tmp.outputStream().buffered().use { output ->
+                            while (true) {
+                                if (isCancelled()) throw java.io.IOException("Download cancelled")
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                copied += read
+                                if (total != null && onProgress != null) {
+                                    onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
+                                }
+                            }
+                        }
+                    }
+                    if (isCancelled()) throw java.io.IOException("Download cancelled")
+                    if (!tmp.renameTo(destFile)) {
+                        tmp.copyTo(destFile, overwrite = true)
+                    }
+                    if (onProgress != null) onProgress(1f)
+                    destFile
+                } finally {
+                    tmp.delete()
                 }
-                destFile
             } else {
                 Logger.error(TAG, "downloadFile failed: HTTP ${conn.responseCode} for ${conn.url}")
                 null
@@ -94,7 +123,12 @@ class ServerApi(private val server: ServerConfig) {
      * 下载 S3 文件到指定路径（SigV4 签名，与引擎 S3Client 逻辑一致）。
      * 对象 key 为 {objectPrefix}/file/{fileName}，寻址和签名路径与同步引擎共用。
      */
-    fun downloadFileS3(fileName: String, destFile: File): File? {
+    fun downloadFileS3(
+        fileName: String,
+        destFile: File,
+        onProgress: ((Float) -> Unit)? = null,
+        isCancelled: () -> Boolean = { false }
+    ): File? {
         return try {
             val region = server.region?.trim().orEmpty().ifEmpty { "us-east-1" }
             val bucket = server.bucketName ?: return null
@@ -153,10 +187,34 @@ class ServerApi(private val server: ServerConfig) {
 
             if (conn.responseCode in 200..299) {
                 destFile.parentFile?.mkdirs()
-                conn.inputStream.use { input ->
-                    destFile.outputStream().use { output -> input.copyTo(output) }
+                val total = conn.contentLengthLong.takeIf { it > 0 }
+                val tmp = File.createTempFile("dl-", ".part", destFile.parentFile)
+                try {
+                    var copied = 0L
+                    val buffer = ByteArray(64 * 1024)
+                    conn.inputStream.use { input ->
+                        tmp.outputStream().buffered().use { output ->
+                            while (true) {
+                                if (isCancelled()) throw java.io.IOException("Download cancelled")
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                copied += read
+                                if (total != null && onProgress != null) {
+                                    onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
+                                }
+                            }
+                        }
+                    }
+                    if (isCancelled()) throw java.io.IOException("Download cancelled")
+                    if (!tmp.renameTo(destFile)) {
+                        tmp.copyTo(destFile, overwrite = true)
+                    }
+                    if (onProgress != null) onProgress(1f)
+                    destFile
+                } finally {
+                    tmp.delete()
                 }
-                destFile
             } else {
                 Logger.error(TAG, "downloadFileS3 failed: HTTP ${conn.responseCode}")
                 null
