@@ -38,6 +38,25 @@ class HistoryService(context: Context, val serverKey: String) {
         private const val MAX_DISK_FILES = 400
         /** enforceDiskLimit 最小执行间隔：避免高频写入时反复全目录扫描 */
         private const val DISK_LIMIT_INTERVAL_MS = 60_000L
+
+        /**
+         * 解析本地剪贴板内容的 profileHash。
+         * - 文本：直接计算文本 SHA-256。
+         * - 带数据文件的附件：必须成功打开文件/URI 并计算文件 hash；若缺少元信息或不可读则返回 null，
+         *   避免退化为空字符串 hash 写入无实体文件的僵尸记录。
+         */
+        internal fun resolveLocalContentHash(
+            content: ClipboardContent,
+            openStream: (String) -> java.io.InputStream?,
+        ): String? {
+            if (content.type == ClipboardContentType.Text || !content.hasData) {
+                return HashUtils.sha256(content.text)
+            }
+            val fileUri = content.fileUri?.takeIf { it.isNotBlank() } ?: return null
+            val fileName = content.fileName?.takeIf { it.isNotBlank() } ?: return null
+            val input = openStream(fileUri) ?: return null
+            return HashUtils.computeFileHash(fileName, input)
+        }
     }
 
     /** 上次 enforceDiskLimit 执行时间（0 = 从未），批量写入时按间隔节流 */
@@ -91,9 +110,14 @@ class HistoryService(context: Context, val serverKey: String) {
     /**
      * 本地剪贴板变化时调用。
      * syncStatus = LocalOnly，如有文件复制到持久化历史目录。
+     * 若附件内容既未提供 profileHash 又无法读取对应文件/URI，则跳过入库并返回 null，
+     * 避免退化为空字符串 hash 生成无实体文件的僵尸记录。
      */
     fun addLocalContent(content: ClipboardContent): HistoryItem? {
-        val hash = (content.profileHash ?: computeHashForContent(content)).lowercase()
+        val hash = (content.profileHash ?: computeHashForContent(content))?.lowercase() ?: run {
+            Logger.warn(TAG, "addLocalContent: skipping unreadable attachment (type=${content.type})")
+            return null
+        }
         Logger.info(TAG, "addLocalContent: type=${content.type}, hash=${hash.take(12)}, textLength=${content.text.length}, hasData=${content.hasData}")
         db.runInTransaction {
             val existing = dao.getByProfileHash(hash)?.toModel()
@@ -196,30 +220,21 @@ class HistoryService(context: Context, val serverKey: String) {
     /**
      * 按服务器规则计算内容 hash（与 HashUtils.computeContentHash 对齐，额外支持 content:// URI）。
      * 分块流式计算，避免大文件整块读入内存。
+     * 对有数据的非文本附件，若文件/URI 无法读取则返回 null，由调用方跳过入库。
      */
-    private fun computeHashForContent(content: ClipboardContent): String {
-        if (content.type == ClipboardContentType.Text || !content.hasData ||
-            content.fileName.isNullOrBlank() || content.fileUri.isNullOrBlank()) {
-            return HashUtils.sha256(content.text)
-        }
-        val fileUri = content.fileUri!!
-        val fileName = content.fileName!!
-        return try {
-            if (fileUri.startsWith("content://")) {
-                val uri = android.net.Uri.parse(fileUri)
-                val input = ctx.contentResolver.openInputStream(uri)
-                if (input != null) HashUtils.computeFileHash(fileName, input)
-                else HashUtils.sha256(content.text)
-            } else {
-                val f = java.io.File(fileUri)
-                if (f.exists()) HashUtils.computeFileHash(fileName, f)
-                else HashUtils.sha256(content.text)
+    private fun computeHashForContent(content: ClipboardContent): String? =
+        resolveLocalContentHash(content) { fileUri ->
+            try {
+                if (fileUri.startsWith("content://")) {
+                    ctx.contentResolver.openInputStream(android.net.Uri.parse(fileUri))
+                } else {
+                    java.io.File(fileUri).takeIf { it.isFile }?.inputStream()
+                }
+            } catch (e: Exception) {
+                Logger.warn(TAG, "computeHashForContent: unreadable attachment: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
+                null
             }
-        } catch (e: Exception) {
-            Logger.warn(TAG, "computeHashForContent: fallback to text hash: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
-            HashUtils.sha256(content.text)
         }
-    }
 
     fun delete(id: String): HistoryItem? {
         val item = dao.getById(id)?.toModel() ?: return null
