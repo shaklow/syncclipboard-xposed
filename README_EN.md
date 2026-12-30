@@ -12,7 +12,7 @@ An LSPosed/Xposed module that syncs clipboard content between devices via [SyncC
 - **Share to upload** — share files/text from any app to this app and upload them to the server (per-file progress)
 - **Clipboard history** — browse/search/pin/star, server-side paging, local file disk LRU (200MB / 400 files)
 - **Verification codes** — auto-extract and upload SMS / notification codes (optional)
-- **Quick settings tile** — one-tap toggle for auto sync, long-press to open the app
+- **Quick settings tiles** — one-tap toggle for auto sync (long-press to open the app), plus a "Remote Clipboard" tile that opens a half-screen floating sheet to preview, share, copy, save, or open recent remote images, files, and text
 - **Multiple backends** — SyncClipboard server (SignalR push), WebDAV, S3-compatible
 - **Battery friendly** — retry backoff and optional pauses for screen off, battery saver or mobile data
 - **MIUIX theme** — bottom bar navigation, liquid glass, Monet dynamic colors (seed color / style / spec)

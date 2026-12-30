@@ -264,6 +264,25 @@
 
     <!-- 快捷设置磁贴 -->
     <string name="tile_auto_sync">Clipboard Sync</string>
+    <string name="tile_quick_clipboard">Remote Clipboard</string>
+    <string name="tile_quick_clipboard_subtitle_default">Tap to open</string>
+
+    <!-- 快捷半屏浮窗 -->
+    <string name="quick_sheet_title">Remote Clipboard</string>
+    <string name="quick_sheet_open_app">Open App</string>
+    <string name="quick_sheet_recent">Recent</string>
+    <string name="quick_sheet_latest">Latest</string>
+    <string name="quick_sheet_downloading">Fetching file…</string>
+    <string name="quick_sheet_downloading_progress">Downloading %1$d%%</string>
+    <string name="quick_sheet_text_length">%1$d chars</string>
+    <string name="quick_sheet_group_count">%1$d items</string>
+    <string name="quick_sheet_saved_gallery">Saved to Gallery/SyncClipboard</string>
+    <string name="quick_sheet_saved_downloads">Saved to Downloads/SyncClipboard</string>
+    <string name="quick_sheet_saved_count">Saved %1$d files</string>
+    <string name="quick_sheet_save_failed">Save failed</string>
+    <string name="quick_sheet_share_failed">Share failed</string>
+    <string name="quick_sheet_open_failed">No app found to open this file</string>
+    <string name="quick_sheet_copy_failed">Failed to copy attachment</string>
 
     <!-- 历史记录 -->
     <string name="history_empty">No clipboard history yet</string>
