@@ -25,6 +25,9 @@ data class AppConfig(
     val enableBackgroundDownload: Boolean = true,
     /** 是否在后台时上传本地剪贴板 */
     val enableBackgroundUpload: Boolean = true,
+    /** 检测到新屏幕截图时自动上传到服务器（不覆盖本机剪贴板）。
+     *  受自动同步、后台上传及移动网络/省电暂停策略约束。 */
+    val enableScreenshotUpload: Boolean = false,
     /** 是否启用历史记录同步 */
     val enableHistorySync: Boolean = false,
     /** 自动下载最大文件大小（字节），默认 5MB */

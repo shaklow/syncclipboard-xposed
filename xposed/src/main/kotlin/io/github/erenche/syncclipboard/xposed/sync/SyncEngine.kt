@@ -155,11 +155,23 @@ class SyncEngine private constructor() {
     /** 本地哈希去重 — 锁保护的原子 check-and-set */
     @Volatile
     private var lastLocalHash: String? = null
+    /** 最近一次本地处理的图片原始字节 SHA-256（用于截屏监听与剪贴板双路径去重） */
+    @Volatile
+    private var lastLocalImageDataHash: String? = null
 
     /** 去重锁：listener 后台化后多线程并发触发，保证 check-and-set 原子性 */
     private val localDedupLock = Any()
     @Volatile
     private var lastRemoteHash: String? = null
+    /** 最近一次远端图片的原始字节 SHA-256（与 autoSaveToFile 配合防回环上传） */
+    @Volatile
+    private var lastRemoteImageDataHash: String? = null
+    /** 最近一次自动上传截屏的 profileHash（防 Root 联网模式/SignalR 回推把自身截屏写回本机剪贴板或重复保存到相册） */
+    @Volatile
+    private var lastScreenshotUploadedHash: String? = null
+
+    /** 屏幕截图监听器（仅在启用自动同步、后台上传且未暂停时注册 MediaStore 监听） */
+    private var screenshotWatcher: ScreenshotWatcher? = null
 
     /** 最近一次从服务器拉取（或上传）的 ProfileDto — 供 app 端通过 IPC 查询 */
     @Volatile
@@ -320,6 +332,12 @@ class SyncEngine private constructor() {
         Logger.logLevel = config.logLevel
         Logger.maxBufferSize = config.logBufferSize
         rebuildApiClient()
+        screenshotWatcher = ScreenshotWatcher(
+            context = context.applicationContext,
+            scope = scope,
+            canUpload = ::canAutoUploadScreenshot,
+            onScreenshotReady = ::onScreenshotCaptured,
+        )
         setupBridgeRouting(context)
         registerPowerStateMonitor()
         // 初始状态检查：省电模式可能在引擎启动前就已开启（广播早已发过，接收器等不到），
@@ -358,6 +376,9 @@ class SyncEngine private constructor() {
 
         // 监听 system_server 转发的通知验证码（不依赖 App 进程存活的系统级截获）
         registerNotifCaptureMonitor()
+
+        // 按当前配置与省电/网络状态启停屏幕截图监听
+        updateScreenshotWatcher()
 
         // 启动 SignalR 推送连接（仅官方服务器模式生效；自动同步关闭或省电/息屏/移动网络暂停时不启动）
         if (config.enableAutoSync && !powerPauseApplied) signalRClient?.start()
@@ -589,7 +610,10 @@ class SyncEngine private constructor() {
 
     /** 息屏：延迟 [AppConfig.screenOffDisconnectDelaySec] 秒后仍息屏则断开 SignalR */
     private fun onScreenOff() {
-        if (config.stopPollingOnScreenOff) historyDeletes.update(null)
+        if (config.stopPollingOnScreenOff) {
+            historyDeletes.update(null)
+            updateScreenshotWatcher()
+        }
         val delaySec = config.screenOffDisconnectDelaySec
         if (delaySec <= 0 || !isSignalRDisconnectEnabled()) return
         if (screenOffDisconnectJob?.isActive == true) return
@@ -614,12 +638,15 @@ class SyncEngine private constructor() {
             Logger.info(TAG, "Screen on, resuming SignalR")
             screenOffPaused = false
             applyPowerPause()
+        } else {
+            updateScreenshotWatcher()
         }
     }
 
     /** 省电模式开关广播：重新评估暂停状态 */
     private fun onPowerSaveModeChanged() {
         reevaluatePowerSaveState()
+        updateScreenshotWatcher()
         flushPendingHistoryDeletes()
     }
 
@@ -682,6 +709,7 @@ class SyncEngine private constructor() {
             }
             Logger.info(TAG, "Resumed")
         }
+        updateScreenshotWatcher()
     }
 
     // ─── 移动网络监听 ───────────────────────────────────────────
@@ -885,6 +913,8 @@ class SyncEngine private constructor() {
             runCatching { appContext?.unregisterReceiver(receiver) }
             notifCaptureReceiver = null
         }
+        // 停止屏幕截图监听
+        screenshotWatcher?.stop()
         // 停止 SignalR 连接
         signalRClient?.stop()
         try {
@@ -907,6 +937,7 @@ class SyncEngine private constructor() {
     fun shutdown() {
         if (appContext == null) return
         stop()
+        screenshotWatcher = null
         signalRClient?.dispose()
         signalRClient = null
         clientSession?.client?.close()
@@ -961,6 +992,15 @@ class SyncEngine private constructor() {
             val type = if (isImage) ClipboardContentType.Image else ClipboardContentType.File
             val fileName = ClipboardAttachments.displayName(context, uri, "file_${System.currentTimeMillis()}")
             val fileSize = queryFileSize(context, uri)
+            // 图片计算内容 SHA-256，与截屏监听路径按字节内容统一去重（应对系统自动复制截屏）
+            val imageDataHash = if (isImage) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.let(HashUtils::sha256)
+                }.getOrNull()
+            } else {
+                null
+            }
+            val profileHash = imageDataHash?.let { HashUtils.sha256("$fileName|${it.uppercase()}") }
 
             Logger.debug(TAG, "Extracted URI content: type=$type, name=$fileName, size=$fileSize")
 
@@ -970,6 +1010,8 @@ class SyncEngine private constructor() {
                 fileUri = uri.toString(),
                 fileName = fileName,
                 fileSize = fileSize,
+                profileHash = profileHash,
+                localClipboardHash = imageDataHash,
                 hasData = true,
                 timestamp = System.currentTimeMillis()
             )
@@ -1034,18 +1076,22 @@ class SyncEngine private constructor() {
         // 仅在已初始化的进程（SystemUI）中处理，App 进程的未初始化实例直接跳过
         if (appContext == null) return
 
-        // 文本用内容 hash 去重；图片/文件用 fileUri 去重（text 为空，无法区分不同文件）
+        // 文本用内容 hash 去重；图片优先用 profileHash + 原始字节 hash 去重，文件回退到 fileUri
         val hash = content.profileHash
             ?: if (content.hasData && content.fileUri != null) HashUtils.sha256(content.fileUri!!)
             else HashUtils.sha256(content.text)
+        val imageDataHash = content.localClipboardHash?.takeIf { content.type == ClipboardContentType.Image }
 
         synchronized(localDedupLock) {
             if (serverKey == config.serverStorageKey()) {
-                if (!force && hash.equals(lastLocalHash, ignoreCase = true)) {
+                val duplicateImage = imageDataHash != null &&
+                    imageDataHash.equals(lastLocalImageDataHash, ignoreCase = true)
+                if (!force && (hash.equals(lastLocalHash, ignoreCase = true) || duplicateImage)) {
                     if (content.type == ClipboardContentType.Group) content.fileUri?.let { java.io.File(it).delete() }
                     return
                 }
                 lastLocalHash = hash
+                lastLocalImageDataHash = imageDataHash
             }
         }
 
@@ -1078,6 +1124,95 @@ class SyncEngine private constructor() {
             } catch (e: Exception) {
                 Logger.error(TAG, "Error handling local clipboard change")
             }
+        }
+    }
+
+    private fun shouldWatchScreenshots(): Boolean =
+        isRunning &&
+            config.enableAutoSync &&
+            config.enableBackgroundUpload &&
+            config.enableScreenshotUpload &&
+            config.activeServer() != null &&
+            !powerPauseApplied &&
+            !isPowerSaveModeBlocked() &&
+            !isScreenOffBlocked()
+
+    private fun canAutoUploadScreenshot(): Boolean =
+        shouldWatchScreenshots() && networkWasAvailable
+
+    private fun updateScreenshotWatcher() {
+        screenshotWatcher?.setEnabled(shouldWatchScreenshots())
+    }
+
+    /**
+     * 检测到新屏幕截图后的上传处理（由 [ScreenshotWatcher] 在 IO 协程调用）。
+     *
+     * - 不覆盖手机本机剪贴板，仅归档历史并直接上传到服务器，供其他端快速粘贴
+     * - 通过内容 SHA-256 与远端缓存及本地剪贴板双路径去重，防 autoSave 回环与系统自动复制双传
+     * - 上传失败不进入持久化重试队列，避免离线期间堆积旧截图在恢复后覆盖远端最新剪贴板
+     */
+    private suspend fun onScreenshotCaptured(captured: CapturedScreenshot) {
+        if (appContext == null || !canAutoUploadScreenshot()) return
+        val serverKey = config.serverStorageKey()
+        val profileHash = captured.profileHash
+        val dataHash = captured.contentSha256
+
+        if (profileHash.equals(lastRemoteHash, ignoreCase = true) ||
+            dataHash.equals(lastRemoteImageDataHash, ignoreCase = true)) {
+            Logger.debug(TAG, "Screenshot skipped (matches remote image): ${captured.fileName}")
+            return
+        }
+
+        synchronized(localDedupLock) {
+            if (serverKey != config.serverStorageKey()) return
+            if (profileHash.equals(lastLocalHash, ignoreCase = true) ||
+                dataHash.equals(lastLocalImageDataHash, ignoreCase = true)) {
+                Logger.debug(TAG, "Screenshot skipped (duplicate local image): ${captured.fileName}")
+                return
+            }
+            lastLocalHash = profileHash
+            lastLocalImageDataHash = dataHash
+        }
+
+        val content = ClipboardContent(
+            type = ClipboardContentType.Image,
+            text = captured.fileName,
+            fileUri = captured.file.absolutePath,
+            fileName = captured.fileName,
+            fileSize = captured.fileSize,
+            profileHash = profileHash,
+            localClipboardHash = dataHash,
+            hasData = true,
+            timestamp = System.currentTimeMillis()
+        )
+
+        Logger.info(TAG, "Auto-uploading screenshot: name=${captured.fileName}, size=${captured.fileSize}, hash=${profileHash.take(12)}")
+        val history = getHistoryService(serverKey)?.addLocalContent(content)
+        notifyContentChanged()
+
+        val archived = history?.fileUri?.takeIf { java.io.File(it).isFile }
+        val uploadItem = if (archived != null) {
+            content.copy(fileUri = archived, profileHash = history.profileHash)
+        } else {
+            content
+        }
+        lastScreenshotUploadedHash = profileHash
+        val ok = uploadContent(uploadItem, serverKey = serverKey, background = true)
+        if (archived == null && lastRemoteFilePath == captured.file.absolutePath) {
+            lastRemoteFilePath = null
+        }
+        if (ok) {
+            notifyContentChanged()
+        } else {
+            // 上传失败后释放去重占位，允许用户手动复制该截图重新上传
+            if (lastScreenshotUploadedHash.equals(profileHash, ignoreCase = true)) {
+                lastScreenshotUploadedHash = null
+            }
+            synchronized(localDedupLock) {
+                if (lastLocalHash.equals(profileHash, ignoreCase = true)) lastLocalHash = null
+                if (lastLocalImageDataHash.equals(dataHash, ignoreCase = true)) lastLocalImageDataHash = null
+            }
+            Logger.warn(TAG, "Screenshot upload failed (not queued): name=${captured.fileName}")
         }
     }
 
@@ -1125,9 +1260,14 @@ class SyncEngine private constructor() {
             lastPublishedHash = null
             historyError = null
             lastRemoteHash = null
+            lastRemoteImageDataHash = null
+            lastScreenshotUploadedHash = null
             lastRemoteProfile = null
             lastRemoteFilePath = null
-            synchronized(localDedupLock) { lastLocalHash = null }
+            synchronized(localDedupLock) {
+                lastLocalHash = null
+                lastLocalImageDataHash = null
+            }
             appContext?.let {
                 Prefs.resetHistoryLastSyncTime(it)
                 Prefs.saveLastRemoteHash(it, null)
@@ -1157,6 +1297,7 @@ class SyncEngine private constructor() {
         }
         // 配置变更后重新评估移动网络暂停状态（用户可能刚开启/关闭了移动网络断开）
         reevaluateMobileDataState()
+        updateScreenshotWatcher()
         flushPendingHistoryDeletes()
         if (httpChanged && (oldConfig.useRootNetworkModule || newConfig.useRootNetworkModule)) {
             consecutiveFailures = 0
@@ -1541,7 +1682,10 @@ class SyncEngine private constructor() {
                 }
                 // 手动上传绕过 autoSync/bgUpload 开关，直接上传
                 val hash = content.profileHash ?: HashUtils.sha256(content.text)
-                lastLocalHash = hash
+                synchronized(localDedupLock) {
+                    lastLocalHash = hash
+                    lastLocalImageDataHash = content.localClipboardHash?.takeIf { content.type == ClipboardContentType.Image }
+                }
                 getHistoryService(serverKey)?.addLocalContent(content)
                 notifyContentChanged()
                 try {
@@ -1573,7 +1717,10 @@ class SyncEngine private constructor() {
                 // 内容当作"新剪贴板变化"再次上传（clipChangedListener 在主线程异步回调，若
                 // hash 未先设置将触发第二次 uploadContent，造成重复上传）
                 val localHash = HashUtils.sha256(text)
-                synchronized(localDedupLock) { lastLocalHash = localHash }
+                synchronized(localDedupLock) {
+                    lastLocalHash = localHash
+                    lastLocalImageDataHash = null
+                }
 
                 // 1. 服务端去重：profileHash 与上次上传内容相同则只复制不上传
                 val profileHash = HashUtils.sha256(text)
@@ -1785,10 +1932,14 @@ class SyncEngine private constructor() {
                 val ctx = appContext ?: return@launch
                 val type = if (isImage) ClipboardContentType.Image else ClipboardContentType.File
                 // 按与 App 上传时相同的规则计算 hash（分块流式）
+                var rawDataHash: String? = null
                 val hash = try {
                     val input = ctx.contentResolver.openInputStream(android.net.Uri.parse(fileUri))
-                    if (input != null) HashUtils.computeFileHash(fileName, input)
-                    else HashUtils.sha256(fileName)
+                    if (input != null) {
+                        val contentHash = HashUtils.sha256(input)
+                        rawDataHash = contentHash
+                        HashUtils.sha256("$fileName|${contentHash.uppercase()}")
+                    } else HashUtils.sha256(fileName)
                 } catch (e: Exception) {
                     Logger.warn(TAG, "registerUploadedContent: hash fallback: ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}")
                     HashUtils.sha256(fileName)
@@ -1809,6 +1960,7 @@ class SyncEngine private constructor() {
                 uploadedAt = System.currentTimeMillis()
                 lastPublishedHash = hash
                 lastRemoteHash = hash
+                lastRemoteImageDataHash = if (isImage) rawDataHash else null
                 Prefs.saveLastRemoteHash(ctx, hash)
                 lastRemoteProfile = ProfileDto(
                     type = type,
@@ -1857,7 +2009,13 @@ class SyncEngine private constructor() {
                 appContext?.let { Prefs.resetHistoryLastSyncTime(it) }
                 lastRemoteProfile = null
                 lastRemoteHash = null
+                lastRemoteImageDataHash = null
+                lastScreenshotUploadedHash = null
                 lastRemoteFilePath = null
+                synchronized(localDedupLock) {
+                    lastLocalHash = null
+                    lastLocalImageDataHash = null
+                }
                 notifyContentChanged()
                 Logger.info(TAG, "clearEngineData: engine local data cleared")
             } catch (e: Exception) {
@@ -2157,6 +2315,7 @@ class SyncEngine private constructor() {
             // 设置 lastRemoteHash，防止轮询循环立即下载刚上传的内容
             // 使用 uploadContent（已将 content:// 转为本地路径）保证文件 hash 可读
             lastRemoteHash = uploadContent.profileHash ?: HashUtils.computeContentHash(uploadContent)
+            lastRemoteImageDataHash = uploadContent.localClipboardHash?.takeIf { uploadContent.type == ClipboardContentType.Image }
             lastPublishedHash = lastRemoteHash
             appContext?.let { Prefs.saveLastRemoteHash(it, lastRemoteHash) }
             // 上传成功说明网络可用：顺带重放失败队列
@@ -2281,19 +2440,29 @@ class SyncEngine private constructor() {
                     attachment != null && attachment.length() <= 256 * 1024L -> attachment.readText(Charsets.UTF_8)
                 else -> null
             }
+            val isOwnScreenshot = profile.hash.equals(lastScreenshotUploadedHash, ignoreCase = true)
             lastRemoteHash = profile.hash ?: HashUtils.sha256(profile.text)
+            lastRemoteImageDataHash = if (profile.type == ClipboardContentType.Image && attachment != null && attachment.isFile) {
+                profile.transferDataHash?.lowercase()
+                    ?: runCatching { attachment.inputStream().let(HashUtils::sha256) }.getOrNull()
+            } else {
+                null
+            }
             appContext?.let { Prefs.saveLastRemoteHash(it, lastRemoteHash) }
             if (clipboardText != null) {
-                synchronized(localDedupLock) { lastLocalHash = HashUtils.sha256(clipboardText) }
+                synchronized(localDedupLock) {
+                    lastLocalHash = HashUtils.sha256(clipboardText)
+                    lastLocalImageDataHash = null
+                }
                 writeToClipboard(clipboardText)
-            } else if (client is RootClipboardClient && attachment != null) {
+            } else if (client is RootClipboardClient && attachment != null && !isOwnScreenshot) {
                 runCatching {
                     publishAttachment(context, attachment, profile, client)
                 }.onFailure { Logger.warn(TAG, "Clipboard attachment paste failed: ${it.javaClass.simpleName}") }
             }
 
-            // 自动保存：若开启且为图片/文件类型，则保存到相册或下载目录
-            if (config.enableAutoSave && downloadedFilePath != null &&
+            // 自动保存：若开启且为图片/文件类型，则保存到相册或下载目录（自身刚自动上传的截屏回推跳过，避免相册重复保存）
+            if (config.enableAutoSave && !isOwnScreenshot && downloadedFilePath != null &&
                 (profile.type == ClipboardContentType.Image || profile.type == ClipboardContentType.File ||
                     (client is RootClipboardClient && profile.type == ClipboardContentType.Group))) {
                 try {
@@ -2326,10 +2495,11 @@ class SyncEngine private constructor() {
             notifyContentChanged()
             Logger.debug(TAG, "downloadAndApplyContent: notified app")
 
-            if (!profile.hash.equals(lastPublishedHash, true) && (!profile.hasData || downloadedFilePath != null)) {
+            if (!profile.hash.equals(lastPublishedHash, true) && !isOwnScreenshot && (!profile.hasData || downloadedFilePath != null)) {
                 receivedAt = System.currentTimeMillis()
                 Logger.info(TAG, "Received ${profile.type} · stored locally")
             }
+            if (isOwnScreenshot) lastScreenshotUploadedHash = null
             lastPublishedHash = null
         } catch (e: CancellationException) {
             throw e
@@ -2376,6 +2546,11 @@ class SyncEngine private constructor() {
                 android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
             )
             uri?.let {
+                // 在写入字节前先记录 MediaStore ID，避免截屏监听器把刚自动保存的远端截图回传成新截屏
+                val mediaId = runCatching { android.content.ContentUris.parseId(it) }.getOrDefault(-1L)
+                if (mediaId >= 0L) {
+                    screenshotWatcher?.ignoreMediaId(mediaId)
+                }
                 resolver.openOutputStream(it)?.use { out ->
                     srcFile.inputStream().use { input -> input.copyTo(out) }
                 }

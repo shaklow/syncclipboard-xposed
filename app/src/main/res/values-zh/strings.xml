@@ -162,6 +162,8 @@
     <string name="setting_auto_sync_summary">后台自动同步剪贴板</string>
     <string name="setting_background_upload">后台上传</string>
     <string name="setting_background_upload_summary">自动上传剪贴板变更</string>
+    <string name="setting_screenshot_upload">自动上传屏幕截图</string>
+    <string name="setting_screenshot_upload_summary">检测到新截屏时自动上传到服务器（不覆盖本机剪贴板）</string>
     <string name="setting_background_download">后台下载</string>
     <string name="setting_background_download_summary">自动下载远程变更</string>
     <string name="setting_polling_section">轮询设置</string>
