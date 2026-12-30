@@ -271,6 +271,7 @@ fun SyncSettingsCard(context: android.content.Context) {
 
     val autoSync = config.enableAutoSync
     val bgUpload = config.enableBackgroundUpload
+    val screenshotUpload = config.enableScreenshotUpload
     val bgDownload = config.enableBackgroundDownload
     val stopOnBattery = config.stopPollingOnBatterySaver
     val stopOnScreenOff = config.stopPollingOnScreenOff
@@ -327,6 +328,10 @@ fun SyncSettingsCard(context: android.content.Context) {
     fun toggleBgUpload(enabled: Boolean) {
         val newAutoSync = !(!enabled && !bgDownload)
         pushConfig(config.copy(enableBackgroundUpload = enabled, enableAutoSync = newAutoSync))
+    }
+
+    fun toggleScreenshotUpload(enabled: Boolean) {
+        pushConfig(config.copy(enableScreenshotUpload = enabled))
     }
 
     fun toggleBgDownload(enabled: Boolean) {
@@ -399,6 +404,18 @@ fun SyncSettingsCard(context: android.content.Context) {
                     summary = stringResource(R.string.setting_background_upload_summary),
                     onCheckedChange = { toggleBgUpload(it) }
                 )
+                AnimatedVisibility(
+                    visible = bgUpload,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    SwitchPreference(
+                        checked = screenshotUpload,
+                        title = stringResource(R.string.setting_screenshot_upload),
+                        summary = stringResource(R.string.setting_screenshot_upload_summary),
+                        onCheckedChange = { toggleScreenshotUpload(it) }
+                    )
+                }
                 SwitchPreference(
                     checked = bgDownload,
                     title = stringResource(R.string.setting_background_download),

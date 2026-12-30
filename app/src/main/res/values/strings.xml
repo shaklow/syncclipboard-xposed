@@ -162,6 +162,8 @@
     <string name="setting_auto_sync_summary">Sync clipboard in background</string>
     <string name="setting_background_upload">Background Upload</string>
     <string name="setting_background_upload_summary">Auto-upload clipboard changes</string>
+    <string name="setting_screenshot_upload">Auto-upload Screenshots</string>
+    <string name="setting_screenshot_upload_summary">Upload new screenshots to the server without replacing the local clipboard</string>
     <string name="setting_background_download">Background Download</string>
     <string name="setting_background_download_summary">Auto-download remote changes</string>
     <string name="setting_polling_section">Polling</string>

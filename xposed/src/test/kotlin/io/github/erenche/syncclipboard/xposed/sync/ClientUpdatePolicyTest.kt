@@ -9,8 +9,12 @@ class ClientUpdatePolicyTest {
     private val config = AppConfig(servers = listOf(server, server.copy(url = "https://other.test")), activeServerIndex = 0)
 
     @Test fun ordinarySettingsKeepBothClients() {
-        val changed = config.copy(enableLogging = !config.enableLogging, enableHistorySync = !config.enableHistorySync,
-            enableVerificationCodeAutoCleanup = !config.enableVerificationCodeAutoCleanup)
+        val changed = config.copy(
+            enableLogging = !config.enableLogging,
+            enableHistorySync = !config.enableHistorySync,
+            enableVerificationCodeAutoCleanup = !config.enableVerificationCodeAutoCleanup,
+            enableScreenshotUpload = !config.enableScreenshotUpload,
+        )
         assertFalse(ClientUpdatePolicy.httpChanged(config, changed))
         assertFalse(ClientUpdatePolicy.signalRChanged(config, changed))
     }
