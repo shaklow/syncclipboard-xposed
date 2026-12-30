@@ -7,45 +7,63 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 import io.github.erenche.syncclipboard.app.R
+import io.github.erenche.syncclipboard.app.component.BlurredBar
+import io.github.erenche.syncclipboard.app.component.rememberBlurBackdrop
 import io.github.erenche.syncclipboard.app.compose.AppToolBarListContainer
+import io.github.erenche.syncclipboard.app.compose.NavigationBackIcon
+import io.github.erenche.syncclipboard.app.compose.theme.AppTheme
+import io.github.erenche.syncclipboard.app.util.UiState
 import io.github.erenche.syncclipboard.bridge.BridgeKeys
 import io.github.erenche.syncclipboard.bridge.SyncClipboardBridge
 import io.github.erenche.syncclipboard.common.Prefs
 import io.github.erenche.syncclipboard.common.model.AppConfig
 import io.github.erenche.syncclipboard.common.model.ServerConfig
 import io.github.erenche.syncclipboard.common.model.ServerType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.serialization.json.Json
 import io.github.erenche.syncclipboard.xposed.api.ClientFactory
 
 import top.yukonga.miuix.kmp.basic.*
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Add
 import top.yukonga.miuix.kmp.icon.extended.CloudFill
@@ -368,342 +386,456 @@ private fun ServerEditPage(
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val isEditing = server != null
 
-    // 表单状态：进入编辑页时重新组合，remember 初值即当前服务器
-    var serverType by remember { mutableStateOf(server?.type ?: ServerType.syncclipboard) }
-    var name by remember { mutableStateOf(server?.name ?: "") }
-    var url by remember { mutableStateOf(server?.url ?: "") }
-    var username by remember { mutableStateOf(server?.username ?: "") }
-    var password by remember { mutableStateOf(server?.password ?: "") }
-    var region by remember { mutableStateOf(server?.region ?: "") }
-    var bucketName by remember { mutableStateOf(server?.bucketName ?: "") }
-    var objectPrefix by remember { mutableStateOf(server?.objectPrefix ?: "") }
+    // 使用 TextFieldState（BasicTextField 2）保持文本/光标/输入法组合态同步，避免光标乱跳
+    var serverType by remember(serverIndex) { mutableStateOf(server?.type ?: ServerType.syncclipboard) }
+    val nameState = rememberTextFieldState(initialText = server?.name ?: "")
+    val urlState = rememberTextFieldState(initialText = server?.url ?: "")
+    val usernameState = rememberTextFieldState(initialText = server?.username ?: "")
+    val passwordState = rememberTextFieldState(initialText = server?.password ?: "")
+    val regionState = rememberTextFieldState(initialText = server?.region ?: "")
+    val bucketNameState = rememberTextFieldState(initialText = server?.bucketName ?: "")
+    val objectPrefixState = rememberTextFieldState(initialText = server?.objectPrefix ?: "")
     // 保留旧配置的缺省值，首次切换后明确记录用户选择。
-    var pathStyleChoice by remember {
+    var pathStyleChoice by remember(serverIndex) {
         mutableStateOf(if (server?.type == ServerType.s3) server.forcePathStyle else false)
     }
-    val forcePathStyle = pathStyleChoice ?: url.isNotBlank()
+    val forcePathStyle = pathStyleChoice ?: urlState.text.isNotBlank()
     var showPassword by remember { mutableStateOf(false) }
     var isTesting by remember { mutableStateOf(false) }
+    val passwordOutputTransformation = remember(showPassword) {
+        if (showPassword) {
+            null
+        } else {
+            OutputTransformation {
+                // 必须逐字符 1:1 替换：整段 replace(0, length, ...) 会被 Compose OffsetMappingCalculator
+                // 视为单个不可分块，导致输入第 2 个字符后光标/选区来回乱跳。
+                for (i in 0 until length) {
+                    replace(i, i + 1, "\u2022")
+                }
+            }
+        }
+    }
 
-    fun buildServerConfig() = ServerConfig(
-        type = serverType,
-        name = name.ifBlank { null },
-        // 粘贴的地址常带换行或空格，保存前去掉，否则连接直接失败。
-        url = url.trim(),
-        username = username.trim(),
-        password = password,
-        region = if (serverType == ServerType.s3 && region.isNotBlank()) region else null,
-        bucketName = if (serverType == ServerType.s3) bucketName else null,
-        objectPrefix = if (serverType == ServerType.s3 && objectPrefix.isNotBlank()) objectPrefix else null,
-        forcePathStyle = if (serverType == ServerType.s3) pathStyleChoice else null
-    )
+    fun buildServerConfig(): ServerConfig {
+        val name = nameState.text.toString()
+        val url = urlState.text.toString()
+        val username = usernameState.text.toString()
+        val password = passwordState.text.toString()
+        val region = regionState.text.toString()
+        val bucketName = bucketNameState.text.toString()
+        val objectPrefix = objectPrefixState.text.toString()
+        return ServerConfig(
+            type = serverType,
+            name = name.ifBlank { null },
+            // 粘贴的地址常带换行或空格，保存前去掉，否则连接直接失败。
+            url = url.trim(),
+            username = username.trim(),
+            password = password,
+            region = if (serverType == ServerType.s3 && region.isNotBlank()) region.trim() else null,
+            bucketName = if (serverType == ServerType.s3) bucketName.trim() else null,
+            objectPrefix = if (serverType == ServerType.s3 && objectPrefix.isNotBlank()) objectPrefix.trim() else null,
+            forcePathStyle = if (serverType == ServerType.s3) pathStyleChoice else null
+        )
+    }
 
     /** 必填字段校验，返回错误提示（null 表示通过） */
     fun validateForm(): String? = when (serverType) {
         ServerType.s3 -> when {
-            username.isBlank() -> resources.getString(R.string.server_access_key_required)
-            password.isBlank() -> resources.getString(R.string.server_secret_key_required)
-            bucketName.isBlank() -> resources.getString(R.string.server_bucket_required)
+            usernameState.text.isBlank() -> resources.getString(R.string.server_access_key_required)
+            passwordState.text.isBlank() -> resources.getString(R.string.server_secret_key_required)
+            bucketNameState.text.isBlank() -> resources.getString(R.string.server_bucket_required)
             else -> null
         }
         else -> when {
-            url.isBlank() -> resources.getString(R.string.server_url_required)
-            username.isBlank() -> resources.getString(R.string.server_username_required)
-            password.isBlank() -> resources.getString(R.string.server_password_required)
+            urlState.text.isBlank() -> resources.getString(R.string.server_url_required)
+            usernameState.text.isBlank() -> resources.getString(R.string.server_username_required)
+            passwordState.text.isBlank() -> resources.getString(R.string.server_password_required)
             else -> null
         }
     }
 
-    AppToolBarListContainer(
-        title = stringResource(if (isEditing) R.string.server_edit else R.string.server_add),
-        canBack = true,
-        onBack = onBack,
-        bottomPadding = bottomPadding
-    ) {
-        // ── 服务器类型 ─────────────────────────────────────
-        item("type") {
-            SectionTitle(text = stringResource(R.string.server_type_label))
-            Card(
-                modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                    ServerType.entries.forEach { type ->
-                        ServerTypeOption(
-                            type = type,
-                            isSelected = serverType == type,
-                            onClick = { serverType = type }
-                        )
-                    }
-                }
+    // 全屏无裁剪 LazyColumn + contentPadding 承载 IME / 导航栏高度：
+    // 1. 视口永远占满全屏（绝不在外层加 imePadding 裁切），键盘弹起/收起/切换全程无黑边；
+    // 2. 小米 HyperOS 切换普通输入法 ↔ 安全密码键盘时系统会先销毁旧 IME（WindowInsets.ime 短暂归零）
+    //    再拉起安全键盘；对 contentPadding.bottom 做收缩防抖，防止短暂归零把滚动位置重置到顶部；
+    // 3. 表单整体放在单个 item 中，不回收输入框；键盘稳定后由 BringIntoViewRequester 确保焦点框在键盘上方。
+    AppTheme {
+        val backdrop = rememberBlurBackdrop(UiState.blur)
+        val blurActive = backdrop != null
+        val density = LocalDensity.current
+        val rawImePx = WindowInsets.ime.getBottom(density)
+        val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+        val imeContentPaddingPx = remember { Animatable(0f) }
+
+        LaunchedEffect(rawImePx) {
+            if (rawImePx > imeContentPaddingPx.value) {
+                imeContentPaddingPx.snapTo(rawImePx.toFloat())
+            } else if (rawImePx == 0 && imeContentPaddingPx.value > 0f) {
+                delay(320)
+                imeContentPaddingPx.animateTo(0f, tween(180))
             }
         }
+        val bottomInset = with(density) {
+            maxOf(imeContentPaddingPx.value, navBottomPx.toFloat()).toDp()
+        }
 
-        // ── 连接信息 ───────────────────────────────────────
-        item("connection") {
-            SectionTitle(text = stringResource(R.string.server_section_connection))
-            Card(
+        Scaffold(
+            topBar = {
+                BlurredBar(backdrop) {
+                    SmallTopAppBar(
+                        title = stringResource(if (isEditing) R.string.server_edit else R.string.server_add),
+                        navigationIcon = { NavigationBackIcon(onBack) },
+                        color = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
+                    )
+                }
+            }
+        ) { paddingValues ->
+            val topPadding = paddingValues.calculateTopPadding()
+            Box(
                 modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .then(if (blurActive) Modifier.layerBackdrop(backdrop) else Modifier)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    TextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = stringResource(R.string.server_name),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    TextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = stringResource(R.string.server_url),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    TextField(
-                        value = username,
-                        onValueChange = { username = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = if (serverType == ServerType.s3) stringResource(R.string.server_access_key)
-                            else stringResource(R.string.server_username),
-                        singleLine = true,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    TextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = if (serverType == ServerType.s3) stringResource(R.string.server_secret_key)
-                            else stringResource(R.string.server_password),
-                        singleLine = true,
-                        visualTransformation = if (showPassword) VisualTransformation.None
-                        else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(
-                                    imageVector = if (showPassword) MiuixIcons.Hide else MiuixIcons.Show,
-                                    contentDescription = stringResource(
-                                        if (showPassword) R.string.password_hide else R.string.password_show
-                                    ),
-                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    modifier = Modifier.size(18.dp)
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = topPadding,
+                        bottom = bottomPadding + bottomInset + 16.dp
+                    ),
+                    overscrollEffect = null,
+                ) {
+                    item(key = "server_edit_form") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                    // ── 服务器类型 ─────────────────────────────────────
+                    SectionTitle(text = stringResource(R.string.server_type_label))
+                    Card(
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                            ServerType.entries.forEach { type ->
+                                ServerTypeOption(
+                                    type = type,
+                                    isSelected = serverType == type,
+                                    onClick = { serverType = type }
                                 )
                             }
                         }
-                    )
-                }
-            }
-        }
-
-        // ── S3 专用字段 ────────────────────────────────────
-        if (serverType == ServerType.s3) {
-            item("s3") {
-                SectionTitle(text = stringResource(R.string.server_section_s3))
-                Card(
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp)
-                        .fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        TextField(
-                            value = region,
-                            onValueChange = { region = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = stringResource(R.string.server_region),
-                            singleLine = true,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        TextField(
-                            value = bucketName,
-                            onValueChange = { bucketName = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = stringResource(R.string.server_bucket),
-                            singleLine = true,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        TextField(
-                            value = objectPrefix,
-                            onValueChange = { objectPrefix = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = stringResource(R.string.server_prefix),
-                            singleLine = true,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { pathStyleChoice = !forcePathStyle }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Switch(
-                                checked = forcePathStyle,
-                                onCheckedChange = { pathStyleChoice = it }
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.server_path_style),
-                                fontSize = 14.sp,
-                                color = MiuixTheme.colorScheme.onSurface
-                            )
-                        }
-                        Text(
-                            text = stringResource(R.string.server_path_style_hint),
-                            fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                        )
                     }
-                }
-            }
-        }
 
-        // ── 操作 ──────────────────────────────────────────
-        item("actions") {
-            SectionTitle(text = stringResource(R.string.server_section_actions))
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                // 设为当前服务器（编辑且未激活时）
-                if (onSetActive != null && !isActive) {
-                    TextButton(
-                        text = stringResource(R.string.server_set_active),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                        onClick = onSetActive,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
+                    // ── 连接信息 ───────────────────────────────────────
+                    SectionTitle(text = stringResource(R.string.server_section_connection))
+                    Card(
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            TextField(
+                                state = nameState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bringIntoViewOnIme(rawImePx),
+                                label = stringResource(R.string.server_name),
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Text,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                onKeyboardAction = { focusManager.moveFocus(FocusDirection.Down) },
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                // 测试连接
-                TextButton(
-                    text = if (isTesting) stringResource(R.string.server_testing)
-                    else stringResource(R.string.action_test_connection),
-                    onClick = {
-                        if (isTesting) return@TextButton
-                        // 测试允许 URL 为空（S3），只校验非 S3 的 URL
-                        val testError = when (serverType) {
-                            ServerType.s3 -> null
-                            else -> if (url.isBlank()) resources.getString(R.string.server_url_required) else null
+                            TextField(
+                                state = urlState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bringIntoViewOnIme(rawImePx),
+                                label = stringResource(R.string.server_url),
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    autoCorrectEnabled = false,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                onKeyboardAction = { focusManager.moveFocus(FocusDirection.Down) },
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            TextField(
+                                state = usernameState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bringIntoViewOnIme(rawImePx),
+                                label = if (serverType == ServerType.s3) stringResource(R.string.server_access_key)
+                                    else stringResource(R.string.server_username),
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Ascii,
+                                    autoCorrectEnabled = false,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                onKeyboardAction = { focusManager.moveFocus(FocusDirection.Down) },
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            TextField(
+                                state = passwordState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bringIntoViewOnIme(rawImePx),
+                                label = if (serverType == ServerType.s3) stringResource(R.string.server_secret_key)
+                                    else stringResource(R.string.server_password),
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                outputTransformation = passwordOutputTransformation,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    autoCorrectEnabled = false,
+                                    imeAction = if (serverType == ServerType.s3) ImeAction.Next else ImeAction.Done,
+                                ),
+                                onKeyboardAction = {
+                                    if (serverType == ServerType.s3) {
+                                        focusManager.moveFocus(FocusDirection.Down)
+                                    } else {
+                                        focusManager.clearFocus()
+                                    }
+                                },
+                                trailingIcon = {
+                                    IconButton(onClick = { showPassword = !showPassword }) {
+                                        Icon(
+                                            imageVector = if (showPassword) MiuixIcons.Hide else MiuixIcons.Show,
+                                            contentDescription = stringResource(
+                                                if (showPassword) R.string.password_hide else R.string.password_show
+                                            ),
+                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            )
                         }
-                        if (testError != null) {
-                            Toast.makeText(context, testError, Toast.LENGTH_SHORT).show()
-                            return@TextButton
-                        }
+                    }
 
-                        isTesting = true
-                        scope.launch {
-                            try {
-                                val result = performTestConnection(context, buildServerConfig())
-                                Toast.makeText(
-                                    context,
-                                    result,
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                Toast.makeText(
-                                    context,
-                                    resources.getString(R.string.server_test_fail) + ": ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            } finally {
-                                isTesting = false
+                    // ── S3 专用字段 ────────────────────────────────────
+                    if (serverType == ServerType.s3) {
+                        SectionTitle(text = stringResource(R.string.server_section_s3))
+                        Card(
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp)
+                                .fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                TextField(
+                                    state = regionState,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bringIntoViewOnIme(rawImePx),
+                                    label = stringResource(R.string.server_region),
+                                    lineLimits = TextFieldLineLimits.SingleLine,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Ascii,
+                                        autoCorrectEnabled = false,
+                                        imeAction = ImeAction.Next,
+                                    ),
+                                    onKeyboardAction = { focusManager.moveFocus(FocusDirection.Down) },
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                TextField(
+                                    state = bucketNameState,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bringIntoViewOnIme(rawImePx),
+                                    label = stringResource(R.string.server_bucket),
+                                    lineLimits = TextFieldLineLimits.SingleLine,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Ascii,
+                                        autoCorrectEnabled = false,
+                                        imeAction = ImeAction.Next,
+                                    ),
+                                    onKeyboardAction = { focusManager.moveFocus(FocusDirection.Down) },
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                TextField(
+                                    state = objectPrefixState,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bringIntoViewOnIme(rawImePx),
+                                    label = stringResource(R.string.server_prefix),
+                                    lineLimits = TextFieldLineLimits.SingleLine,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Ascii,
+                                        autoCorrectEnabled = false,
+                                        imeAction = ImeAction.Done,
+                                    ),
+                                    onKeyboardAction = { focusManager.clearFocus() },
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { pathStyleChoice = !forcePathStyle }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Switch(
+                                        checked = forcePathStyle,
+                                        onCheckedChange = { pathStyleChoice = it }
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.server_path_style),
+                                        fontSize = 14.sp,
+                                        color = MiuixTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.server_path_style_hint),
+                                    fontSize = 13.sp,
+                                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                                )
                             }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isTesting
-                )
-            }
-        }
+                    }
 
-        // ── 底部按钮行：删除（编辑时）/ 保存 ────────────────
-        item("bottom_buttons") {
-            Row(
-                modifier = Modifier
-                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // 删除按钮（仅编辑时）— 错误色填充
-                if (isEditing) {
-                    Button(
-                        onClick = onRequestDelete,
-                        modifier = Modifier.weight(1f),
-                        minHeight = 40.dp,
-                        minWidth = 0.dp,
-                        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        colors = ButtonColors(
-                            color = MiuixTheme.colorScheme.errorContainer,
-                            disabledColor = MiuixTheme.colorScheme.errorContainer,
-                            contentColor = MiuixTheme.colorScheme.error,
-                            disabledContentColor = MiuixTheme.colorScheme.error
+                    // ── 操作 ──────────────────────────────────────────
+                    SectionTitle(text = stringResource(R.string.server_section_actions))
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        // 设为当前服务器（编辑且未激活时）
+                        if (onSetActive != null && !isActive) {
+                            TextButton(
+                                text = stringResource(R.string.server_set_active),
+                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                                onClick = onSetActive,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+
+                        // 测试连接
+                        TextButton(
+                            text = if (isTesting) stringResource(R.string.server_testing)
+                            else stringResource(R.string.action_test_connection),
+                            onClick = {
+                                if (isTesting) return@TextButton
+                                focusManager.clearFocus()
+                                // 测试允许 URL 为空（S3），只校验非 S3 的 URL
+                                val testError = when (serverType) {
+                                    ServerType.s3 -> null
+                                    else -> if (urlState.text.isBlank()) resources.getString(R.string.server_url_required) else null
+                                }
+                                if (testError != null) {
+                                    Toast.makeText(context, testError, Toast.LENGTH_SHORT).show()
+                                    return@TextButton
+                                }
+
+                                isTesting = true
+                                scope.launch {
+                                    try {
+                                        val result = performTestConnection(context, buildServerConfig())
+                                        Toast.makeText(
+                                            context,
+                                            result,
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            resources.getString(R.string.server_test_fail) + ": ${io.github.erenche.syncclipboard.common.util.SafeDiagnostics.failure(e)}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    } finally {
+                                        isTesting = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !isTesting
                         )
+                    }
+
+                    // ── 底部按钮行：删除（编辑时）/ 保存 ────────────────
+                    Row(
+                        modifier = Modifier
+                            .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(stringResource(R.string.action_delete))
+                        // 删除按钮（仅编辑时）— 错误色填充
+                        if (isEditing) {
+                            Button(
+                                onClick = onRequestDelete,
+                                modifier = Modifier.weight(1f),
+                                minHeight = 40.dp,
+                                minWidth = 0.dp,
+                                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                colors = ButtonColors(
+                                    color = MiuixTheme.colorScheme.errorContainer,
+                                    disabledColor = MiuixTheme.colorScheme.errorContainer,
+                                    contentColor = MiuixTheme.colorScheme.error,
+                                    disabledContentColor = MiuixTheme.colorScheme.error
+                                )
+                            ) {
+                                Text(stringResource(R.string.action_delete))
+                            }
+                        }
+
+                        // 保存 — 主按钮
+                        Button(
+                            onClick = {
+                                focusManager.clearFocus()
+                                validateForm()?.let {
+                                    Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
+                                onSave(buildServerConfig())
+                            },
+                            modifier = Modifier.weight(1f),
+                            minHeight = 40.dp,
+                            minWidth = 0.dp,
+                            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text(stringResource(R.string.action_save))
+                        }
+                    }
+                        }
                     }
                 }
 
-                // 保存 — 主按钮
-                Button(
-                    onClick = {
-                        validateForm()?.let {
-                            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-                            return@Button
-                        }
-                        onSave(buildServerConfig())
-                    },
-                    modifier = Modifier.weight(1f),
-                    minHeight = 40.dp,
-                    minWidth = 0.dp,
-                    insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                // ── 删除确认对话框（常驻组合以保留关闭动画）─────────
+                OverlayDialog(
+                    show = showDeleteConfirm,
+                    title = stringResource(R.string.server_delete),
+                    summary = stringResource(
+                        R.string.server_delete_confirm,
+                        server?.name ?: server?.url ?: ""
+                    ),
+                    onDismissRequest = onDismissDelete
                 ) {
-                    Text(stringResource(R.string.action_save))
-                }
-            }
-        }
-
-        // ── 删除确认对话框（常驻组合以保留关闭动画）─────────
-        item("delete_confirm") {
-            OverlayDialog(
-                show = showDeleteConfirm,
-                title = stringResource(R.string.server_delete),
-                summary = stringResource(
-                    R.string.server_delete_confirm,
-                    server?.name ?: server?.url ?: ""
-                ),
-                onDismissRequest = onDismissDelete
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    TextButton(
-                        text = stringResource(R.string.action_cancel),
-                        onClick = onDismissDelete,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        text = stringResource(R.string.action_delete),
-                        onClick = onConfirmDelete,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        TextButton(
+                            text = stringResource(R.string.action_cancel),
+                            onClick = onDismissDelete,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            text = stringResource(R.string.action_delete),
+                            onClick = onConfirmDelete,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -778,6 +910,24 @@ private fun ServerTypeOption(
             )
         }
     }
+}
+
+/**
+ * 当输入框获得焦点且软键盘稳定展开后，确保该输入框滚入键盘上方的可视区域。
+ */
+@Composable
+private fun Modifier.bringIntoViewOnIme(rawImePx: Int): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    var isFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(isFocused, rawImePx) {
+        if (isFocused && rawImePx > 0) {
+            delay(50)
+            requester.bringIntoView()
+        }
+    }
+    return this
+        .bringIntoViewRequester(requester)
+        .onFocusChanged { isFocused = it.isFocused }
 }
 
 /**
